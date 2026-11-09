@@ -1,0 +1,150 @@
+"""Fake implementations of the LitKit interfaces: no network, no LLM. Real ones go in
+lit_review.impl later; these only make the step order testable."""
+from __future__ import annotations
+
+import csv
+import hashlib
+import re
+from datetime import date
+from pathlib import Path
+
+from litkit import evidence
+from litkit.llm import current_run_id
+from litkit.preparation.retrieval import file_sha256
+from litkit.schemas import (
+    Artifact,
+    Classification,
+    DedupResult,
+    Document,
+    ExtractionField,
+    ExtractionForm,
+    ExtractionRecord,
+    Paper,
+    Paragraph,
+    Provenance,
+    RetrievalAttempt,
+    SearchResult,
+    SearchRun,
+    Section,
+    Sentence,
+)
+
+TEXTS = {
+    "P1": "Biobank cohort of adults. We enrolled 500 participants in a biobank.",
+    "P3": "Diet in mice. Mice were fed a high fat diet.",
+    "P4": "Biobank feasibility. The design is unclear. About 40 participants took part.",
+}
+
+
+def prov(producer: str) -> Provenance:
+    return Provenance(producer=producer, run_id=current_run_id())
+
+
+class FakeSearcher:
+    source = "fake"
+
+    def search(self, query, max_results, date_from=None, date_to=None, filters=None):
+        papers = [Paper(paper_id=pid, title=t.split(". ")[0], abstract=t.split(". ", 1)[1], doi=f"10.1/{pid}")
+                  for pid, t in TEXTS.items()]
+        papers.append(Paper(paper_id="P2", title="Biobank cohort of adults", doi="10.1/P1"))  # duplicate of P1
+        run = SearchRun(source=self.source, query=query, date_from=date_from, date_to=date_to,
+                        run_at=date(2026, 11, 8), n_results=len(papers),
+                        paper_ids=[p.paper_id for p in papers], provenance=prov("fake-search"))
+        return SearchResult(run=run, papers=papers)
+
+
+def dedup_by_doi(papers: list[Paper]) -> DedupResult:
+    kept, merged = {}, {}
+    for p in papers:
+        first = kept.setdefault(p.doi or p.paper_id, p)
+        if first is not p:
+            merged.setdefault(first.paper_id, []).append(p.paper_id)
+    return DedupResult(papers=list(kept.values()), merged=merged)
+
+
+class FakeClassifier:
+    strategy = "fake-rules"
+
+    def classify(self, paper, document, task):
+        text = document.text.lower()
+        if task.task_id == "study-type":
+            label = "review" if "review" in text else "primary"
+            return Classification(paper_id=paper.paper_id, document_id=document.document_id, task_id=task.task_id,
+                                  task_hash=task.hash(), labels=[label], confidence=0.9, provenance=prov(self.strategy))
+        if "mice" in text:
+            label, quote, conf, failed = "exclude", "Mice were fed", 0.9, ["E1"]
+        elif "unclear" in text and task.input == "abstract":
+            label, quote, conf, failed = "unsure", "The design is unclear", 0.5, []
+        else:
+            label, quote, conf, failed = "include", "participants", 0.9, []
+        return Classification(paper_id=paper.paper_id, document_id=document.document_id, task_id=task.task_id,
+                              task_hash=task.hash(), labels=[label], failed_criteria=failed, confidence=conf,
+                              evidence=evidence.locate(quote, document)[:1], provenance=prov(self.strategy))
+
+
+class FakeRetriever:
+    """Has P1 only; every other paper needs an upload."""
+
+    name = "fake-oa"
+
+    def retrieve(self, paper, out_dir: Path):
+        if paper.paper_id != "P1":
+            return RetrievalAttempt(paper_id=paper.paper_id, source=self.name, status="not_found",
+                                    provenance=prov(self.name))
+        out_dir.mkdir(parents=True, exist_ok=True)
+        path = out_dir / "P1.txt"
+        path.write_text(TEXTS["P1"])
+        return RetrievalAttempt(paper_id="P1", source=self.name, status="retrieved", provenance=prov(self.name),
+                                artifacts=[Artifact(role="main", format="text", path=str(path),
+                                                    sha256=file_sha256(path))])
+
+
+class FakeParser:
+    """Plain text: one section, one paragraph, sentences split at '. '."""
+
+    name, version, formats = "fake-text", "1", {"text", "jats-xml"}
+
+    def parse(self, result):
+        text, sha = Path(result.main.path).read_text(), result.main.sha256
+        sentences, start = [], 0
+        for i, m in enumerate(re.finditer(r"[^.]+\.?", text)):
+            s = m.group().strip()
+            start = text.index(s, start)
+            sentences.append(Sentence(id=f"s{i}", start=start, end=start + len(s)))
+            start += len(s)
+        para = Paragraph(id="p1", start=0, end=len(text), sentences=sentences)
+        return Document(document_id=f"{result.paper_id}:fulltext:{sha[:12]}:v{self.version}", paper_id=result.paper_id,
+                        kind="fulltext", text=text, sections=[Section(id="body", paragraphs=[para])],
+                        parser=self.name, parser_version=self.version, source_sha256=sha,
+                        provenance=Provenance(producer=self.name, input_hash=sha, run_id=current_run_id()))
+
+
+class FakeDesigner:
+    def draft(self, instructions, samples):
+        return ExtractionForm(form_id="form", version=1, fields=[
+            ExtractionField(name="sample_size", description="Number of participants", type="number", required=True)])
+
+
+class FakeExtractor:
+    strategy = "fake-regex"
+
+    def extract(self, document, form, annotations):
+        m = re.search(r"(\d+) participants", document.text)
+        conf = 0.5 if "About" in document.text else 0.9
+        rid = hashlib.sha1(document.document_id.encode()).hexdigest()[:8]
+        return [ExtractionRecord(record_id=f"{rid}:sample_size", paper_id=document.paper_id,
+                                 document_id=document.document_id, form_id=form.form_id,
+                                 form_version=form.version, field="sample_size", value=float(m.group(1)),
+                                 evidence=evidence.locate(m.group(), document), confidence=conf,
+                                 provenance=prov(self.strategy))]
+
+
+def fill(sheet: Path, out: Path, answers: list[dict]) -> None:
+    """Writes `out` with one filled copy of every row of `sheet` per answer."""
+    rows = list(csv.DictReader(sheet.open()))
+    with out.open("w", newline="") as f:
+        w = csv.DictWriter(f, rows[0].keys())
+        w.writeheader()
+        for a in answers:
+            for r in rows:
+                w.writerow({**r, **a})
