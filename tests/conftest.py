@@ -1,5 +1,6 @@
-"""Fake implementations of the LitKit interfaces: no network, no LLM. Real ones go in
-lit_review.impl later; these only make the step order testable."""
+"""Fake implementations of the LitKit interfaces: no network, no LLM. Real ones are LitKit's
+shared implementations (`litkit.preparation`) and this pipeline's own in `lit_review.impl`; these
+fakes only make the step order testable."""
 from __future__ import annotations
 
 import csv

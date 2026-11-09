@@ -44,7 +44,8 @@ def searches(data: Path) -> list[SearchResult]:
 
 
 def run_dedup(data: Path, dedup: Callable[[list[Paper]], DedupResult]) -> DedupResult:
-    """dedup: this pipeline's own function (LitKit's deduplicate is not implemented)."""
+    """dedup: any function returning the full DedupResult, e.g. LitKit's
+    `litkit.preparation.search.deduplicate` (a stub for now)."""
     result = dedup([p for r in searches(data) for p in r.papers])
     (data / DEDUP).write_text(result.model_dump_json(indent=2))
     write(data / PAPERS, result.papers)

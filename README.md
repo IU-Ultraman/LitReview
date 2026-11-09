@@ -1,15 +1,73 @@
 # lit-review
 
 A general literature review pipeline built on [LitKit](https://github.com/IU-Ultraman/LitKit)
-(pinned: `9a22654`, 0.1.0), for any kind of article: primary studies, reviews, or any other
+(pinned: `2198384`, 0.1.0), for any kind of article: primary studies, reviews, or any other
 set of papers. A systematic or scoping review (search, screening on criteria, PRISMA counts)
 is one way to use it; reading a given set of papers by study type is another.
 [`docs/DESIGN.md`](docs/DESIGN.md) explains the design: steps, LitKit calls, review rules.
 
-**State.** The step order, storage and review sheets are done. `src/lit_review/impl/`
-holds one stub per implementation (searchers, dedup, retriever, parsers, classifiers, form
-designer and extractor); each raises `NotImplementedError` until it is written. The tests
+**State.** The step order, storage and review sheets are done. Implementations are stubs
+that raise `NotImplementedError` until they are written: the shared ones (searchers, RIS
+importer, retriever, parsers, dedup) in LitKit's `litkit.preparation`, this pipeline's own
+(classifiers, form designer and extractor) in `src/lit_review/impl/`. The tests
 run the pipeline with fake implementations.
+
+## Pipeline at a glance
+
+Each box is a step: the file in this repo that runs it, the LitKit module and calls it
+uses (LitKit is the interface: types, entry points, checks), and the implementation that
+does the work: shared ones from LitKit, this pipeline's own in `impl/`. Arrows are the data passed on; `paper_ids` lets the result of
+one step choose the papers of the next. Classification is one step used at two points: a
+task that reads abstracts runs before the full text is retrieved, a task that reads full
+texts (e.g. full-text screening) runs on the parsed documents afterwards.
+
+```
+             LitReview step (file)            LitKit module: calls                         implementation
+    ┌──────────────────────────────────────┐
+    │ Papers               preparation.py  │  1 preparation: search, SearchImporter.load,  LitKit search.py (PubMed, Europe PMC, arXiv)
+    │  search / import a search  ─► dedup  │    DedupResult, check_search_result           LitKit search.py (RIS import)
+    │  or import_papers (a given set)      │                                               LitKit search.py (deduplicate)
+    └──────────────────┬───────────────────┘
+                       │ papers.jsonl (Paper)
+                       ▼
+    ┌──────────────────────────────────────┐
+┌─► │ Classification   classification.py   │  2 classification: ClassificationTask,        classifiers.py
+│   │  any task: screening (criteria.md),  │    classify, Document.from_abstract             (LLMClassifier,
+│   │  study type, topic ...               │                                                 DualReviewerClassifier)
+│   │  abstract tasks run before the full  │
+│   │  text, full-text tasks after it      │
+│   └──────────────────┬───────────────────┘
+│                      │ with_label(task, label) ─► paper_ids
+│                      ▼
+│   ┌──────────────────────────────────────┐
+│   │ Full text            preparation.py  │  1 preparation: retrieve, register_upload,    LitKit retrieval.py (Europe PMC OA)
+│   │  retrieve ─► upload / unobtainable   │    mark_not_retrieved, parse                  LitKit parsing.py (JATS, PDF)
+│   │  ─► parse                            │
+│   └──────────────────┬───────────────────┘
+│                      │ documents.jsonl (Document)
+└── full-text tasks ───┤
+                       ▼
+    ┌──────────────────────────────────────┐
+    │ Extraction            extraction.py  │  3 extraction: FormDesigner, ExtractionForm,  extractors.py
+    │  draft form ─► edit ─► confirm       │    extract, check_records                       (LLMFormDesigner,
+    │  ─► extract                          │                                                 LLMFormExtractor)
+    └──────────────────┬───────────────────┘
+                       │ records.jsonl (ExtractionRecord)
+                       ▼
+    ┌──────────────────────────────────────┐
+    │ Report                    report.py  │  evaluation: summarize_preparation            —
+    │  counts per step and task            │
+    └──────────────────────────────────────┘
+
+ After every classification task and the extraction:
+    ┌──────────────────────────────────────┐
+    │ Human review               review.py │  review: create_review_items ─► CSV sheet ─►  —
+    │                                      │    HumanJudgment ─► finalize_classification /
+    │                                      │    finalize                                     (FinalClassification, FinalResult)
+    └──────────────────────────────────────┘
+ Under every step: store.py saves LitKit records as JSONL (StepResult outputs, failures, leads).
+ Everywhere: models give quotes, implementations locate them with litkit.evidence.locate.
+```
 
 ## How it runs
 
@@ -28,13 +86,16 @@ takes the file formats it supports, so run one parser per format.
 from pathlib import Path
 from lit_review import classification as cl, extraction as ex, preparation as prep, review
 from lit_review.report import report
-from lit_review.impl import classifiers, dedup, extractors, parsing, retrieval, search
+from litkit.preparation.parsing import JatsParser, PdfParser
+from litkit.preparation.retrieval import EuropePMCRetriever
+from litkit.preparation.search import PubMedSearcher, deduplicate
+from lit_review.impl import classifiers, extractors
 
 data = Path("data/my-review")
 client = ...  # any litkit.llm.LLMClient, e.g. litkit.llm.OpenRouterClient
 
-prep.run_search(data, search.PubMedSearcher(), "biobank[tiab]", 500, run_id="r1")
-prep.run_dedup(data, dedup.deduplicate)
+prep.run_search(data, PubMedSearcher(), "biobank[tiab]", 500, run_id="r1")
+prep.run_dedup(data, deduplicate)
 # or: prep.import_papers(data, Path("my-papers.jsonl"))     # LitKit Paper records, no search
 ```
 
@@ -77,10 +138,10 @@ included = cl.with_label(data, "abstract-screening", "include")
 **Full text, then extraction**, for the papers chosen above:
 
 ```python
-prep.retrieve_fulltexts(data, [retrieval.EuropePMCRetriever()], run_id="r4", paper_ids=primary)
+prep.retrieve_fulltexts(data, [EuropePMCRetriever()], run_id="r4", paper_ids=primary)
 prep.upload(data, "PMID:123", Path("paper.pdf"), run_id="r5")              # papers that need an upload
-prep.parse_fulltexts(data, parsing.JatsParser(), run_id="r6")              # XML from Europe PMC
-prep.parse_fulltexts(data, parsing.PdfParser(), run_id="r6b")              # uploaded PDFs
+prep.parse_fulltexts(data, JatsParser(), run_id="r6")                      # XML from Europe PMC
+prep.parse_fulltexts(data, PdfParser(), run_id="r6b")                      # uploaded PDFs
 
 ex.draft_form(data, extractors.LLMFormDesigner(client), "What to extract", paper_ids=primary)
 ex.confirm_form(data)                                                      # after editing form.json
@@ -137,7 +198,7 @@ provenance. Functions starting with `_` are internal.
 | `run_search(data, searcher, query, max_results, *, run_id, date_from, date_to)` | Runs one query with a `Searcher` through LitKit `search` and saves the `SearchResult`. |
 | `import_search(data, importer, path, source, query, run_at, *, run_id)` | Loads a search a person ran in a database's own interface with a `SearchImporter`; checks that it is for this source, query, date and run, then saves it. |
 | `searches(data)` | All saved `SearchResult`s. |
-| `run_dedup(data, dedup)` | Deduplicates the records of all searches with the given function; saves `dedup.json` and `papers.jsonl`. |
+| `run_dedup(data, dedup)` | Deduplicates the records of all searches with the given function (e.g. LitKit's `deduplicate`); saves `dedup.json` and `papers.jsonl`. |
 | `dedup_result(data)` | The saved `DedupResult`, or `None`. |
 | `import_papers(data, papers_jsonl)` | Instead of search and dedup: takes a given set of papers (LitKit `Paper` records as JSONL). |
 | `papers(data)` | The papers. |
@@ -204,24 +265,22 @@ action are skipped.
 | `_task(data, task_id)` | Counts of one classification task. |
 | `_extraction(data)` | Extraction counts, or `None` before there is a form. |
 
-### `src/lit_review/impl/` — implementations of LitKit's interfaces (stubs)
+### `src/lit_review/impl/` — this pipeline's own implementations (stubs)
+
+Implementations every pipeline needs come from LitKit (`litkit.preparation`, stubs there
+too), in the file of their step: `search` (`PubMedSearcher`, `EuropePMCSearcher`,
+`ArxivSearcher`, `RisImporter`, `deduplicate`), `retrieval` (`EuropePMCRetriever`), `parsing`
+(`JatsParser`, `PdfParser`).
+`impl/` holds only this pipeline's own implementations.
 
 | File | Class / function | Interface | What it will do |
 | --- | --- | --- | --- |
-| `search.py` | `PubMedSearcher` | `Searcher` | PubMed through NCBI E-utilities (esearch, efetch). |
-| | `EuropePMCSearcher` | `Searcher` | Europe PMC REST search with cursor paging. |
-| | `ArxivSearcher` | `Searcher` | arXiv API. |
-| | `RisImporter` | `SearchImporter` | Loads a RIS export of a manual search (Embase, Web of Science, ...). |
-| `dedup.py` | `deduplicate(papers)` | — (LitKit's is a stub) | Merges records of the same paper by DOI, PMID, then title. |
-| `retrieval.py` | `EuropePMCRetriever` | `Retriever` | Open-access JATS XML from Europe PMC. |
-| `parsing.py` | `JatsParser` | `Parser` | JATS XML to a `Document` (sections, sentences, citations, references). |
-| | `PdfParser` | `Parser` | PDF text to a `Document`, for uploads. |
 | `classifiers.py` | `LLMClassifier(client)` | `Classifier` | One model assigns the task's labels (any task: screening, study type, ...). |
 | | `DualReviewerClassifier(client)` | `Classifier` | Reviewer A and B, reconciliation, then a judge. |
 | `extractors.py` | `LLMFormDesigner(client)` | `FormDesigner` | Drafts the form's fields. |
 | | `LLMFormExtractor(client)` | `FormExtractor` | Fills the form, one record per field with located evidence. |
 
-Each class has the one method its interface defines (`search`, `load`, `retrieve`, `parse`, `classify`, `draft` or `extract`), with the interface's
+Each class has the one method its interface defines (`classify`, `draft` or `extract`), with the interface's
 signature; the method raises `NotImplementedError` for now. Classes that use an LLM take a
 LitKit `LLMClient`. Models give quotes; implementations
 locate them with `litkit.evidence.locate`.

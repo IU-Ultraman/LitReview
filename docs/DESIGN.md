@@ -4,7 +4,7 @@ Goal: review literature of any kind (primary studies, reviews, or any other set 
 papers): find or take the papers, put them into categories, read the full texts, and
 extract data into a table. A systematic or scoping review (search, screening on criteria,
 PRISMA counts) is one way to use it; reading a given set of papers by study type is
-another. Every step uses LitKit (pinned `9a22654`, 0.1.0) and stores LitKit types.
+another. Every step uses LitKit (pinned `2198384`, 0.1.0) and stores LitKit types.
 Implementations (searchers, classifiers, extractors, ...) come later; this repo fixes the
 structure.
 
@@ -21,11 +21,14 @@ LitKit offers two kinds of things:
 
 ## What lives where
 
-LitKit is used as the interface only: data types, entry points, checks, evidence locating,
-review and evaluation functions. Every implementation (searchers, retrievers, parsers,
-dedup, classifiers, extractors, normalizers) lives in this pipeline's `impl/`, even when
-another pipeline has the same one; each pipeline keeps and maintains its own copy. Nothing
-is moved into LitKit.
+LitKit holds the interfaces (data types, entry points, checks, evidence locating, review and
+evaluation functions) and the implementations every pipeline needs in the same form, in
+`litkit.preparation`, each in the file of its step (stubs for now): `search` (PubMed, Europe PMC
+and arXiv searchers, RIS importer, `deduplicate`), `retrieval` (Europe PMC open access) and
+`parsing` (JATS, PDF).
+They depend only on a data source or file format, not on a review. This pipeline's `impl/` holds
+what is its own: the classifiers (prompts, screening protocol) and the form designer and
+extractor. A new implementation goes into LitKit when two pipelines need the same one.
 
 ## Layout
 
@@ -39,17 +42,13 @@ src/lit_review/
 ├── review.py          reviewer sheets (CSV) and stored judgments, used by modules 2 and 3
 ├── report.py          counts per step and task (PRISMA numbers for a screening review)
 ├── store.py           JSONL storage
-└── impl/              implementations of LitKit's interfaces (stubs: NotImplementedError)
-    ├── search.py      PubMedSearcher, EuropePMCSearcher, ArxivSearcher (Searcher); RisImporter (SearchImporter)
-    ├── dedup.py       deduplicate(papers) -> DedupResult (LitKit's deduplicate is a stub)
-    ├── retrieval.py   EuropePMCRetriever (Retriever)
-    ├── parsing.py     JatsParser, PdfParser (Parser)
+└── impl/              this pipeline's own implementations (stubs: NotImplementedError)
     ├── classifiers.py LLMClassifier(client), DualReviewerClassifier(client) (Classifier)
     └── extractors.py  LLMFormDesigner(client) (FormDesigner); LLMFormExtractor(client) (FormExtractor)
 ```
 
 Dependencies run one way: preparation ← classification ← extraction ← report. Each step
-takes its implementation as an argument. Classification, full-text retrieval, form
+that calls an implementation takes it as an argument. Classification, full-text retrieval, form
 drafting and extraction take `paper_ids` (default: all), so the result of one task chooses
 the input of the next, e.g.
 `with_label(data, "study-type", "primary")` or `with_label(data, "abstract-screening", "include")`.
@@ -61,7 +60,7 @@ The steps are building blocks; a review uses the ones it needs, in this order.
 | Step | LitKit | Implementation needed | Output |
 | --- | --- | --- | --- |
 | Papers: search | `search`; manual searches via `SearchImporter.load` | `Searcher`, `SearchImporter` | `search_results.jsonl` |
-| Papers: deduplication | `DedupResult` (LitKit's `deduplicate` is a stub) | a dedup function returning the full `DedupResult` | `dedup.json`, `papers.jsonl` |
+| Papers: deduplication | `DedupResult` (LitKit's `deduplicate` is a stub) | LitKit `search.deduplicate` (a stub), or any function returning the full `DedupResult` | `dedup.json`, `papers.jsonl` |
 | Papers: given set (instead of the two above) | `Paper` records | — | `papers.jsonl` |
 | Tasks | `ClassificationTask`: labels, optional criteria, `input` abstract or full text; `screening_tasks(criteria.md)` gives `abstract-screening` and `fulltext-screening` | — | `tasks.json` |
 | Classification on abstracts | `classify(..., documents=...)`; abstracts become documents with `Document.from_abstract` so evidence can be located | `Classifier` | `classification/<task_id>/decisions.jsonl` |

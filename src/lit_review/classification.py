@@ -124,8 +124,10 @@ def classify_papers(data: Path, task_id: str, classifier: Classifier, *, run_id:
     else:
         full = fulltext_documents(data)
         docs = {p.paper_id: full[p.paper_id] for p in ps if p.paper_id in full}
+    # done: a current decision on the paper's current document, or made from metadata alone
+    # (document_id None, e.g. from PubMed publication types)
     done = {d.paper_id for d in decisions(data, task_id) if d.paper_id in docs
-            and d.document_id == docs[d.paper_id].document_id}
+            and d.document_id in (None, docs[d.paper_id].document_id)}
     todo = [p for p in ps if p.paper_id in docs and p.paper_id not in done][:limit]
     return save(data, classify(todo, task, classifier, run_id=run_id, documents=docs), decisions_file(task_id))
 

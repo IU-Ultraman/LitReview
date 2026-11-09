@@ -203,3 +203,18 @@ def test_task_id_must_be_a_plain_name(tmp_path):
     bad = STUDY_TYPE.model_copy(update={"task_id": "../../extraction"})
     with pytest.raises(ValueError, match="letters, digits"):
         cl.save_task(tmp_path / "data", bad)
+
+
+def test_metadata_only_decisions_count_as_done(tmp_path):
+    """A classifier may decide from metadata alone (document_id None); re-runs skip those papers."""
+    data = tmp_path / "data"
+    prep.run_search(data, FakeSearcher(), "biobank", 10, run_id="r1")
+    prep.run_dedup(data, dedup_by_doi)
+    cl.save_task(data, STUDY_TYPE)
+
+    class FromMetadata(FakeClassifier):
+        def classify(self, paper, document, task):
+            return super().classify(paper, document, task).model_copy(update={"document_id": None, "evidence": []})
+
+    assert len(cl.classify_papers(data, "study-type", FromMetadata(), run_id="r2").outputs) == 3
+    assert cl.classify_papers(data, "study-type", FromMetadata(), run_id="r3").outputs == []

@@ -5,7 +5,7 @@ description = "Literature review pipeline built on LitKit modules"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "litkit @ git+https://github.com/IU-Ultraman/LitKit@9a22654f3d44e73c448552381c31624bab415e8c",
+    "litkit @ git+https://github.com/IU-Ultraman/LitKit@2198384bf19ff4a9c1503b35c76018b1a757b6dc",
 ]
 
 [dependency-groups]

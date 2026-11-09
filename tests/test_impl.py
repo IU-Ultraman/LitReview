@@ -1,17 +1,10 @@
-"""Every implementation in impl/ is a stub until it is written: each raises NotImplementedError."""
+"""Every implementation in impl/ (this pipeline's own; the shared ones are tested in LitKit)
+is a stub until it is written: each raises NotImplementedError."""
 import pytest
 
-from lit_review.impl import classifiers, dedup, extractors, parsing, retrieval, search
+from lit_review.impl import classifiers, extractors
 
 CALLS = [
-    lambda: search.PubMedSearcher().search("q", 1),
-    lambda: search.EuropePMCSearcher().search("q", 1),
-    lambda: search.ArxivSearcher().search("q", 1),
-    lambda: search.RisImporter().load(None, "embase", "q", None, "r"),
-    lambda: dedup.deduplicate([]),
-    lambda: retrieval.EuropePMCRetriever().retrieve(None, None),
-    lambda: parsing.JatsParser().parse(None),
-    lambda: parsing.PdfParser().parse(None),
     lambda: classifiers.LLMClassifier(None).classify(None, None, None),
     lambda: classifiers.DualReviewerClassifier(None).classify(None, None, None),
     lambda: extractors.LLMFormDesigner(None).draft("", []),
