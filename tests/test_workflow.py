@@ -1,0 +1,353 @@
+"""The review workflow through the command line, with fake implementations: protocol, search
+rounds, calibration and validation gates, the three human policies, adjudication, retrieval."""
+import csv
+import math
+from pathlib import Path
+
+import pytest
+from conftest import corpus, gold
+
+from lit_review import classification as cl
+from lit_review.cli import main
+from lit_review.core.agreement import agreement, passes
+from lit_review.core.config import load_config
+from lit_review.core.project import Project
+from lit_review.workflow import status
+
+CRITERIA = """## Question
+Biobanks of adults.
+## Inclusion
+1. Adults
+## Exclusion
+1. Animal studies
+"""
+
+SETTINGS = """
+[review]
+reviewers = ["Ann", "Ben"]
+adjudicator = "Cat"
+[protocol]
+registration = "OSF-TEST"
+[implementations]
+classifier = "conftest:make_classifier"
+search_importer = "conftest:make_importer"
+dedup = "conftest:make_dedup"
+retrievers = "conftest:make_retrievers"
+parsers = "conftest:make_parsers"
+[stages.abstract.calibration]
+round_size = 8
+[stages.abstract.validation]
+size = 8
+[stages.fulltext.calibration]
+round_size = 6
+[stages.fulltext.validation]
+size = 6
+"""
+
+
+def cli(root: Path, *args) -> int:
+    return main(["--project", str(root), *args])
+
+
+def ok(root: Path, *args) -> None:
+    assert cli(root, *args) == 0, args
+
+
+def answer(root: Path, sheet: Path, decide=None, reviewer_flip: set[str] = frozenset()) -> Path:
+    """Fills a sheet from sheets/outbox into sheets/inbox: gold labels, except papers in
+    reviewer_flip, which get the other label. decide(row) overrides."""
+    rows = list(csv.DictReader(sheet.open(encoding="utf-8")))
+    for r in rows:
+        label = decide(r) if decide else gold(r["paper_id"], sheet.name.split("-")[0])
+        if r["paper_id"] in reviewer_flip:
+            label = "include" if label == "exclude" else "exclude"
+        r["decision"], r["failed_criteria"] = label, "E1" if label == "exclude" else ""
+    out = root / "sheets" / "inbox" / sheet.name
+    with out.open("w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, rows[0].keys())
+        w.writeheader()
+        w.writerows(rows)
+    return out
+
+
+def new_sheets(root: Path, before: set[Path]) -> list[Path]:
+    return sorted(set((root / "sheets" / "outbox").glob("*.csv")) - before)
+
+
+def outbox(root: Path) -> set[Path]:
+    return set((root / "sheets" / "outbox").glob("*.csv"))
+
+
+def stage_state(root: Path, name: str):
+    return dict(status(Project.open(root)).states)[name]
+
+
+def import_all(root: Path, sheets: list[Path], **kw) -> None:
+    if sheets:
+        ok(root, "import", *[str(answer(root, s, **kw)) for s in sheets])
+
+
+@pytest.fixture
+def root(tmp_path) -> Path:
+    root = tmp_path / "review"
+    main(["init", str(root)])
+    (root / "review.toml").write_text(SETTINGS)
+    (root / "protocol" / "criteria.md").write_text(CRITERIA)
+    (tmp_path / "round1.jsonl").write_text("".join(p.model_dump_json() + "\n" for p in corpus(48)))
+    ok(root, "protocol", "lock")
+    ok(root, "search", "add", str(tmp_path / "round1.jsonl"), "--round", "1", "--source", "pubmed",
+       "--query", "biobank[tiab]", "--date", "2026-05-01")
+    ok(root, "dedup")
+    return root
+
+
+def calibrate(root: Path, stage: str, flip: set[str] = frozenset()) -> None:
+    before = outbox(root)
+    ok(root, "calibrate", "new", stage)
+    a, b = new_sheets(root, before)
+    import_all(root, [a])
+    ok(root, "import", str(answer(root, b, reviewer_flip=flip)))
+
+
+def pass_gates(root: Path, stage: str) -> None:
+    for _ in range(2):
+        calibrate(root, stage)
+    before = outbox(root)
+    ok(root, "validate", "new", stage)
+    import_all(root, new_sheets(root, before))
+    ok(root, "validate", "run-ai", stage)
+
+
+def finish_screening(root: Path, stage: str) -> None:
+    before = outbox(root)
+    ok(root, "screen", "export", stage)
+    import_all(root, new_sheets(root, before))
+    before = outbox(root)
+    ok(root, "adjudicate", stage)
+    import_all(root, new_sheets(root, before))
+
+
+# --- pieces ----------------------------------------------------------------------
+
+
+def test_agreement_by_hand():
+    a = {f"P{i}": x for i, x in enumerate(["include"] * 3 + ["exclude"] * 7)}
+    b = {f"P{i}": x for i, x in enumerate(["include"] * 2 + ["exclude"] * 8)}
+    g = agreement(a, b)
+    # po 0.9, pe 0.3*0.2 + 0.7*0.8 = 0.62, kappa = 0.28 / 0.38
+    assert (g.n, g.agreement, round(g.kappa, 4), g.pabak) == (10, 0.9, 0.7368, pytest.approx(0.8))
+    assert (g.sensitivity, g.specificity, g.disagreements) == (1.0, 7 / 8, ["P2"])
+    same = agreement({"P1": "include", "P2": "include"}, {"P1": "include", "P2": "include"})
+    assert math.isnan(same.kappa) and same.agreement == 1.0
+    assert passes(same, 0.80, 0.75) == []  # one label throughout, 100% agreement: the round passes
+    assert passes(agreement({"P1": "include", "P2": "exclude"}, {"P1": "include", "P2": "include"}), 0.80)
+
+
+def test_config_rejects_unknown_settings_and_lists_deviations(tmp_path):
+    p = tmp_path / "review.toml"
+    p.write_text("[stages.abstract.calibration]\nkapa_threshold = 0.7\n")
+    with pytest.raises(ValueError, match="kapa_threshold"):
+        load_config(p)
+    p.write_text('[stages.abstract.calibration]\nkappa_threshold = 0.7\n'
+                 '[stages.fulltext.screening]\nhuman_policy = "ai_plus_uncertain"\nrequire_reasons = []\n')
+    from lit_review.core.config import deviations
+    found = {(d.setting, d.requirement) for d in deviations(load_config(p))}
+    assert {("stages.abstract.calibration.kappa_threshold", "R4"), ("stages.fulltext.screening.human_policy", "R6"),
+            ("stages.fulltext.screening.require_reasons", "R10"), ("protocol.registration", "R1")} <= found
+
+
+def test_protocol_lock_and_amend(tmp_path, capsys):
+    root = tmp_path / "r"
+    main(["init", str(root)])
+    ok(root, "status")  # a new project: every stage reports, nothing fails
+    ok(root, "report")
+    assert "next: edit protocol/protocol.md and protocol/criteria.md" in capsys.readouterr().out
+    assert cli(root, "protocol", "lock") == 1  # criteria.md is still the template
+    (root / "protocol" / "criteria.md").write_text(CRITERIA)
+    ok(root, "protocol", "lock")
+    assert cli(root, "protocol", "lock") == 1
+    (root / "protocol" / "criteria.md").write_text(CRITERIA + "2. Humans\n")
+    assert stage_state(root, "protocol").status == "failed"
+    assert cli(root, "protocol", "amend") == 1  # no reason
+    ok(root, "protocol", "amend", "--reason", "add I2")
+    st = stage_state(root, "protocol")
+    assert st.status == "done" and st.message.startswith("v2")
+
+
+# --- a whole review --------------------------------------------------------------
+
+
+def test_review_with_ai_as_second_reviewer(root, capsys):
+    assert stage_state(root, "abstract").actions[0].command == "litreview calibrate new abstract"
+    assert cli(root, "screen", "run", "abstract") == 1  # no gate passed yet
+
+    # calibration round 1: Ben disagrees on one paper; the adjudicator resolves it
+    before = outbox(root)
+    ok(root, "calibrate", "new", "abstract")
+    a, b = new_sheets(root, before)
+    first = next(csv.DictReader(a.open()))["paper_id"]
+    import_all(root, [a])
+    assert stage_state(root, "abstract").status == "waiting-for-people"
+    ok(root, "import", str(answer(root, b, reviewer_flip={first})))
+    assert "disagreements to resolve" in stage_state(root, "abstract").message
+    before = outbox(root)
+    ok(root, "adjudicate", "abstract")
+    import_all(root, new_sheets(root, before))
+    st = stage_state(root, "abstract")
+    assert st.status == "failed" and "κ" in st.message  # 7 of 8 agree: kappa below 0.80
+    calibrate(root, "abstract")
+    calibrate(root, "abstract")  # the latest round passes, at least two rounds
+    assert "validation not started" in stage_state(root, "abstract").message
+
+    before = outbox(root)
+    ok(root, "validate", "new", "abstract")
+    import_all(root, new_sheets(root, before))
+    ok(root, "validate", "run-ai", "abstract")
+    assert stage_state(root, "abstract").actions[0].command == "litreview screen run abstract"
+
+    ok(root, "screen", "run", "abstract")
+    finish_screening(root, "abstract")
+    st = stage_state(root, "abstract")
+    assert st.status == "done", st
+    data = root / "data"
+    assert cl.with_label(data, "abstract-screening", "include") == {p.paper_id for p in corpus(48)
+                                                                     if gold(p.paper_id) == "include"}
+    bases = {f.basis for f in cl.finals(data, "abstract-screening")}
+    assert bases == {"human", "adjudicated"}  # never the AI alone
+
+    # retrieval: papers ending in 9 need an upload; three are uploaded, one is unavailable
+    ok(root, "fulltext", "retrieve")
+    st = stage_state(root, "retrieval")
+    assert st.status == "waiting-for-people" and st.waiting_for == ["W009", "W019", "W029", "W039"]
+    for p in ("W009", "W019", "W029"):
+        (root / f"{p}.xml").write_text(f"Study {p}. We enrolled 500 participants in a biobank.")
+        ok(root, "fulltext", "upload", p, str(root / f"{p}.xml"))
+    assert cli(root, "fulltext", "upload", "W039", str(root / "W009.xml").replace(".xml", ".txt")) == 1
+    assert cli(root, "fulltext", "unavailable", "W039") == 1  # needs a reason
+    ok(root, "fulltext", "unavailable", "W039", "--reason", "cannot-download")
+    ok(root, "fulltext", "parse")
+    assert stage_state(root, "retrieval").status == "done"
+
+    pass_gates(root, "fulltext")
+    ok(root, "screen", "run", "fulltext")
+    finish_screening(root, "fulltext")
+    assert stage_state(root, "fulltext").status == "done"
+    assert all(f.failed_criteria for f in cl.finals(data, "fulltext-screening") if f.labels == ["exclude"])
+
+    ok(root, "report")
+    from lit_review.reports import builders, prisma
+    assert len(list((root / "reports").glob("*.html"))) == len(builders(Project.open(root))) == 11
+    f = prisma.flow(Project.open(root))
+    total = lambda c: sum(c.values())
+    included = cl.with_label(data, "fulltext-screening", "include")
+    assert f.final and (total(f.screened), total(f.screen_excluded), total(f.sought), total(f.not_retrieved),
+                        total(f.assessed), total(f.included)) == (48, 12, 36, 1, 35, len(included))
+    assert total(f.excluded) + total(f.included) == total(f.assessed)
+    html = (root / "reports" / "prisma.html").read_text()
+    assert "Records screened (n = 48)" in html and "Not final" not in html
+
+    capsys.readouterr()
+    ok(root, "status")
+    out = capsys.readouterr().out
+    assert "next: nothing to do" in out
+    assert "R4 stages.abstract.calibration.round_size = 8 (default 25)" in out  # smaller than JBI's 25
+
+
+def test_failed_gate_blocks_the_run_unless_forced(root, capsys):
+    calibrate(root, "abstract", flip=set())
+    before = outbox(root)
+    ok(root, "calibrate", "new", "abstract")
+    a, b = new_sheets(root, before)
+    ids = [r["paper_id"] for r in csv.DictReader(a.open())]
+    import_all(root, [a])
+    ok(root, "import", str(answer(root, b, reviewer_flip=set(ids[:3]))))
+    ok(root, "adjudicate", "abstract")
+    st = stage_state(root, "abstract")
+    assert st.status == "waiting-for-people"
+    sheet = root / "sheets" / "outbox" / "abstract-adjudication-01.csv"
+    ok(root, "import", str(answer(root, sheet)))
+    assert stage_state(root, "abstract").status == "failed"
+    assert cli(root, "screen", "run", "abstract") == 1
+    ok(root, "screen", "run", "abstract", "--force")
+    capsys.readouterr()
+    ok(root, "status")
+    assert "R7 abstract: screen run" in capsys.readouterr().out
+
+
+def test_ai_plus_uncertain_routes_unsure_and_audits_excludes(root):
+    (root / "review.toml").write_text(SETTINGS + '[stages.abstract.screening]\nhuman_policy = "ai_plus_uncertain"\n'
+                                      "audit_fraction = 0.5\n")
+    pass_gates(root, "abstract")
+    ok(root, "screen", "run", "abstract")
+    before = outbox(root)
+    ok(root, "screen", "export", "abstract")
+    made = new_sheets(root, before)
+    project = Project.open(root)
+    from lit_review.stages.screening import ScreeningStage
+    s = ScreeningStage("abstract")
+    run = {d.decision_id: d for d in s._run_decisions(project)}
+    by_reason = {}
+    for a in s.assignments(project):
+        by_reason.setdefault(a.reason, []).append(run[a.decision_id])
+    assert all(d.labels == ["unsure"] for d in by_reason["policy"])
+    assert by_reason["audit"] and all(d.labels == ["exclude"] for d in by_reason["audit"])
+    assert len(by_reason["policy"]) == sum(d.labels == ["unsure"] for d in run.values())
+    shown = [r["shown"] for f in made if "-ai-" in f.name for r in csv.DictReader(f.open())]
+    assert shown and all(x.startswith("unsure") for x in shown)  # routed papers show the AI output
+    assert all(not r["shown"] for f in made if "-blind-" in f.name for r in csv.DictReader(f.open()))
+    import_all(root, made)
+    assert stage_state(root, "abstract").status == "done"
+    assert "model-auto" in {f.basis for f in cl.finals(root / "data", "abstract-screening")}
+
+
+def test_dual_human_asks_both_reviewers(root):
+    (root / "review.toml").write_text(SETTINGS + '[stages.abstract.screening]\nhuman_policy = "dual_human"\n')
+    pass_gates(root, "abstract")
+    ok(root, "screen", "run", "abstract")
+    before = outbox(root)
+    ok(root, "screen", "export", "abstract")
+    made = new_sheets(root, before)
+    papers = [{r["paper_id"] for r in csv.DictReader(f.open())} for f in made]
+    assert len(made) == 2 and papers[0] == papers[1]
+    import_all(root, made)
+    assert stage_state(root, "abstract").status == "done"
+
+
+def test_search_update_reuses_the_gates(root, tmp_path):
+    pass_gates(root, "abstract")
+    ok(root, "screen", "run", "abstract")
+    finish_screening(root, "abstract")
+    (tmp_path / "round2.jsonl").write_text("".join(p.model_dump_json() + "\n" for p in corpus(10, start=45)))
+    ok(root, "search", "add", str(tmp_path / "round2.jsonl"), "--round", "2", "--source", "pubmed",
+       "--query", "biobank[tiab]", "--date", "2026-10-08")
+    assert stage_state(root, "identification").actions[0].command == "litreview dedup"
+    ok(root, "dedup")
+    assert stage_state(root, "identification").details == ["round 1: 48 records → 48 unique",
+                                                            "round 2: 10 records → 6 unique"]
+    assert "6 records without an AI decision" in stage_state(root, "abstract").message
+    ok(root, "screen", "run", "abstract")  # same task, same classifier: the gates still hold
+    finish_screening(root, "abstract")
+    assert stage_state(root, "abstract").status == "done"
+
+
+def test_amendment_needs_new_calibration(root):
+    pass_gates(root, "abstract")
+    (root / "protocol" / "criteria.md").write_text(CRITERIA + "2. Humans\n")
+    assert stage_state(root, "abstract").status == "blocked"
+    ok(root, "protocol", "amend", "--reason", "add E2")
+    assert stage_state(root, "abstract").message == "calibration not started"
+
+
+def test_bad_sheet_rows_are_refused(root):
+    before = outbox(root)
+    ok(root, "calibrate", "new", "abstract")
+    sheet = new_sheets(root, before)[0]
+    assert cli(root, "import", str(answer(root, sheet, decide=lambda r: "unsure"))) == 1  # people decide
+    rows = list(csv.DictReader(sheet.open()))
+    rows[0]["paper_id"] = "W999"
+    bad = root / "sheets" / "inbox" / "bad.csv"
+    with bad.open("w", newline="") as f:
+        w = csv.DictWriter(f, rows[0].keys())
+        w.writeheader()
+        w.writerows(rows)
+    assert cli(root, "import", str(bad)) == 1

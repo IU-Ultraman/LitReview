@@ -17,17 +17,31 @@ SEARCH = "search_results.jsonl"
 DEDUP = "dedup.json"
 PAPERS = "papers.jsonl"
 RETRIEVAL = "retrieval.jsonl"
+PIPELINE = "lit-review"  # key of this pipeline's fields in LitKit `extensions`
 DOCUMENTS = "documents.jsonl"
 
 
+def _set_round(r: SearchResult, search_round: int) -> SearchResult:
+    """Search round: 1 for the first search, 2.. for each update."""
+    r.run.extensions.setdefault(PIPELINE, {})["round"] = search_round
+    return r
+
+
+def search_round(r: SearchResult) -> int:
+    return r.run.extensions.get(PIPELINE, {}).get("round", 1)
+
+
 def run_search(data: Path, searcher: Searcher, query: str, max_results: int, *, run_id: str,
-               date_from: date | None = None, date_to: date | None = None) -> StepResult[SearchResult]:
-    return save(data, search(query, searcher, max_results, run_id=run_id, date_from=date_from,
-                             date_to=date_to), SEARCH)
+               date_from: date | None = None, date_to: date | None = None,
+               search_round: int = 1) -> StepResult[SearchResult]:
+    result = search(query, searcher, max_results, run_id=run_id, date_from=date_from, date_to=date_to)
+    for r in result.outputs:
+        _set_round(r, search_round)
+    return save(data, result, SEARCH)
 
 
 def import_search(data: Path, importer: SearchImporter, path: Path, source: str, query: str, run_at: date,
-                  *, run_id: str) -> SearchResult:
+                  *, run_id: str, search_round: int = 1) -> SearchResult:
     """A search a person ran in a database's own interface (SearchImporter has no entry point)."""
     r = importer.load(path, source, query, run_at, run_id)
     check_run_id(r.run, run_id)
@@ -35,7 +49,7 @@ def import_search(data: Path, importer: SearchImporter, path: Path, source: str,
         raise ValueError(f"importer returned {r.run.source!r} / {r.run.query!r} / {r.run.run_at}, "
                          f"not {source!r} / {query!r} / {run_at}")
     check_search_result(r)
-    append(data / SEARCH, [r])
+    append(data / SEARCH, [_set_round(r, search_round)])
     return r
 
 
@@ -90,10 +104,17 @@ def upload(data: Path, paper_id: str, path: Path, *, run_id: str) -> RetrievalRe
     return r
 
 
-def mark_unobtainable(data: Path, paper_id: str, *, run_id: str) -> RetrievalResult:
+def mark_unobtainable(data: Path, paper_id: str, *, run_id: str, reason: str = "") -> RetrievalResult:
+    """reason: why the full text could not be obtained (PRISMA reports not retrieved, by reason)."""
     r = mark_not_retrieved(retrievals(data)[paper_id], run_id)
+    if reason:
+        r.extensions.setdefault(PIPELINE, {})["reason"] = reason
     append(data / RETRIEVAL, [r])
     return r
+
+
+def not_retrieved_reason(r: RetrievalResult) -> str:
+    return r.extensions.get(PIPELINE, {}).get("reason", "")
 
 
 def parse_fulltexts(data: Path, parser: Parser, *, run_id: str) -> StepResult[Document]:

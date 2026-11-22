@@ -85,6 +85,8 @@ def judgments_by_target(data: Path) -> dict[str, tuple[list[HumanJudgment], Huma
     reviewers: dict[str, dict[str, HumanJudgment]] = defaultdict(dict)
     adjudication: dict[str, HumanJudgment] = {}
     for h in load(data / JUDGMENTS, HumanJudgment):
+        if h.target_id is None:  # independent judgments (calibration, validation) have no target
+            continue
         if role(h) == "adjudicator":
             adjudication[h.target_id] = h
         else:

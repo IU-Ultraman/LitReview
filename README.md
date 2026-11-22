@@ -1,317 +1,280 @@
-# lit-review
+# LitReview
 
-A general literature review pipeline built on [LitKit](https://github.com/IU-Ultraman/LitKit)
-(pinned: `2198384`, 0.1.0), for any kind of article: primary studies, reviews, or any other
-set of papers. A systematic or scoping review (search, screening on criteria, PRISMA counts)
-is one way to use it; reading a given set of papers by study type is another.
-[`docs/DESIGN.md`](docs/DESIGN.md) explains the design: steps, LitKit calls, review rules.
+A command line for running a scoping or systematic review the way PRISMA 2020, PRISMA-ScR and
+the JBI Manual ask: a locked protocol, searches in rounds, calibration of two human reviewers,
+validation of the AI against them, screening with a human policy, adjudication, and the
+counts and deviations to report. Built on [LitKit](https://github.com/IU-Ultraman/LitKit).
 
-**State.** The step order, storage and review sheets are done. Implementations are stubs
-that raise `NotImplementedError` until they are written: the shared ones (searchers, RIS
-importer, retriever, parsers, dedup) in LitKit's `litkit.preparation`, this pipeline's own
-(classifiers, form designer and extractor) in `src/lit_review/impl/`. The tests
-run the pipeline with fake implementations.
+中文版：[README.zh.md](README.zh.md). Design and the reasons behind each rule:
+[docs/WORKFLOW.md](docs/WORKFLOW.md). Python functions: [docs/API.md](docs/API.md).
 
-## Pipeline at a glance
+**State (2026-11-20).** Built: protocol, search rounds, abstract and full-text screening
+(calibration, validation, the three human policies, adjudication), full-text retrieval, the
+`status` / `next` commands, HTML reports with the PRISMA flow diagram, and the import of the
+2026 Agentic AI review. Not yet in the command line: data extraction and appraisal. The searchers,
+RIS importer, deduplication, retrievers, parsers and LLM classifiers are still stubs in LitKit
+and `src/lit_review/impl/`; until they are written, `[implementations]` in review.toml must
+name your own (see [Implementations](#implementations)).
 
-Each box is a step: the file in this repo that runs it, the LitKit module and calls it
-uses (LitKit is the interface: types, entry points, checks), and the implementation that
-does the work: shared ones from LitKit, this pipeline's own in `impl/`. Arrows are the data passed on; `paper_ids` lets the result of
-one step choose the papers of the next. Classification is one step used at two points: a
-task that reads abstracts runs before the full text is retrieved, a task that reads full
-texts (e.g. full-text screening) runs on the parsed documents afterwards.
-
-```
-             LitReview step (file)            LitKit module: calls                         implementation
-    ┌──────────────────────────────────────┐
-    │ Papers               preparation.py  │  1 preparation: search, SearchImporter.load,  LitKit search.py (PubMed, Europe PMC, arXiv)
-    │  search / import a search  ─► dedup  │    DedupResult, check_search_result           LitKit search.py (RIS import)
-    │  or import_papers (a given set)      │                                               LitKit search.py (deduplicate)
-    └──────────────────┬───────────────────┘
-                       │ papers.jsonl (Paper)
-                       ▼
-    ┌──────────────────────────────────────┐
-┌─► │ Classification   classification.py   │  2 classification: ClassificationTask,        classifiers.py
-│   │  any task: screening (criteria.md),  │    classify, Document.from_abstract             (LLMClassifier,
-│   │  study type, topic ...               │                                                 DualReviewerClassifier)
-│   │  abstract tasks run before the full  │
-│   │  text, full-text tasks after it      │
-│   └──────────────────┬───────────────────┘
-│                      │ with_label(task, label) ─► paper_ids
-│                      ▼
-│   ┌──────────────────────────────────────┐
-│   │ Full text            preparation.py  │  1 preparation: retrieve, register_upload,    LitKit retrieval.py (Europe PMC OA)
-│   │  retrieve ─► upload / unobtainable   │    mark_not_retrieved, parse                  LitKit parsing.py (JATS, PDF)
-│   │  ─► parse                            │
-│   └──────────────────┬───────────────────┘
-│                      │ documents.jsonl (Document)
-└── full-text tasks ───┤
-                       ▼
-    ┌──────────────────────────────────────┐
-    │ Extraction            extraction.py  │  3 extraction: FormDesigner, ExtractionForm,  extractors.py
-    │  draft form ─► edit ─► confirm       │    extract, check_records                       (LLMFormDesigner,
-    │  ─► extract                          │                                                 LLMFormExtractor)
-    └──────────────────┬───────────────────┘
-                       │ records.jsonl (ExtractionRecord)
-                       ▼
-    ┌──────────────────────────────────────┐
-    │ Report                    report.py  │  evaluation: summarize_preparation            —
-    │  counts per step and task            │
-    └──────────────────────────────────────┘
-
- After every classification task and the extraction:
-    ┌──────────────────────────────────────┐
-    │ Human review               review.py │  review: create_review_items ─► CSV sheet ─►  —
-    │                                      │    HumanJudgment ─► finalize_classification /
-    │                                      │    finalize                                     (FinalClassification, FinalResult)
-    └──────────────────────────────────────┘
- Under every step: store.py saves LitKit records as JSONL (StepResult outputs, failures, leads).
- Everywhere: models give quotes, implementations locate them with litkit.evidence.locate.
-```
-
-## How it runs
-
-Every step is a function that takes the project's data folder (and, when it calls an
-implementation, the implementation and a `run_id`) and saves LitKit records under the data
-folder. Classification, full-text retrieval, form drafting and extraction take `paper_ids`
-(default: all papers), so the output of one task can choose the input of the next.
-Re-running classification, retrieval, parsing or extraction only processes what is not
-done yet; outputs made stale by a changed task, a new upload or a new parser version are
-made again. Deduplication always rebuilds `papers.jsonl` from all searches. A parser only
-takes the file formats it supports, so run one parser per format.
-
-**Papers** come from a search, from a search a person ran elsewhere, or from a given list:
-
-```python
-from pathlib import Path
-from lit_review import classification as cl, extraction as ex, preparation as prep, review
-from lit_review.report import report
-from litkit.preparation.parsing import JatsParser, PdfParser
-from litkit.preparation.retrieval import EuropePMCRetriever
-from litkit.preparation.search import PubMedSearcher, deduplicate
-from lit_review.impl import classifiers, extractors
-
-data = Path("data/my-review")
-client = ...  # any litkit.llm.LLMClient, e.g. litkit.llm.OpenRouterClient
-
-prep.run_search(data, PubMedSearcher(), "biobank[tiab]", 500, run_id="r1")
-prep.run_dedup(data, deduplicate)
-# or: prep.import_papers(data, Path("my-papers.jsonl"))     # LitKit Paper records, no search
-```
-
-**Classification tasks** are any LitKit `ClassificationTask`: labels, optional criteria, and
-whether the model reads the abstract or the full text. For example, study type:
-
-```python
-from litkit.schemas import ClassificationTask
-
-cl.save_task(data, ClassificationTask(task_id="study-type", input="abstract",
-                                      instructions="What kind of study is this paper?",
-                                      labels=["primary", "review", "other"]))
-cl.classify_papers(data, "study-type", classifiers.LLMClassifier(client), run_id="r2")
-cl.export_review(data, "study-type", Path("sheets/study-type-1.csv"))   # reviewers fill the sheet
-review.import_review(data, Path("sheets/study-type-1.csv"))
-cl.finalize_task(data, "study-type", run_id="r3")
-primary = cl.with_label(data, "study-type", "primary")
-```
-
-For screening on inclusion / exclusion criteria, `cl.screening_tasks(criteria_md)` builds
-the two usual tasks, `abstract-screening` and `fulltext-screening`, from `criteria.md`:
-
-```markdown
-## Question
-The research question and background, as given to the models.
-## Inclusion
-1. ...        <- criterion I1
-## Exclusion
-1. ...        <- criterion E1
-```
-
-```python
-for task in cl.screening_tasks(Path("criteria.md").read_text()):
-    cl.save_task(data, task)
-cl.classify_papers(data, "abstract-screening", classifiers.LLMClassifier(client), run_id="r2")
-# ... review, finalize_task; then full text of the includes:
-included = cl.with_label(data, "abstract-screening", "include")
-```
-
-**Full text, then extraction**, for the papers chosen above:
-
-```python
-prep.retrieve_fulltexts(data, [EuropePMCRetriever()], run_id="r4", paper_ids=primary)
-prep.upload(data, "PMID:123", Path("paper.pdf"), run_id="r5")              # papers that need an upload
-prep.parse_fulltexts(data, JatsParser(), run_id="r6")                      # XML from Europe PMC
-prep.parse_fulltexts(data, PdfParser(), run_id="r6b")                      # uploaded PDFs
-
-ex.draft_form(data, extractors.LLMFormDesigner(client), "What to extract", paper_ids=primary)
-ex.confirm_form(data)                                                      # after editing form.json
-ex.run_extraction(data, extractors.LLMFormExtractor(client), run_id="r7", paper_ids=primary)
-ex.export_review(data, Path("sheets/extraction-1.csv"))
-review.import_review(data, Path("sheets/extraction-1.csv"))
-ex.finalize_extraction(data, run_id="r8")                                  # -> extraction/table.csv
-
-report(data, run_id="r9")                                                  # counts per step and task
-```
-
-## Data folder
-
-```
-<data>/
-├── tasks.json                  ClassificationTasks by task_id
-├── search_results.jsonl        SearchResult: one per search (query, limits, hits, records)
-├── dedup.json                  DedupResult: which records were merged
-├── papers.jsonl                Paper: the papers (deduplicated, or imported)
-├── classification/<task_id>/   decisions.jsonl (Classification) · final.jsonl (FinalClassification)
-├── retrieval.jsonl             RetrievalResult per paper (latest counts)
-├── files/                      retrieved full texts
-├── documents.jsonl             Document: parsed full texts
-├── extraction/                 form.json · records.jsonl · final.jsonl (FinalResult) · table.csv
-├── judgments.jsonl             HumanJudgment from imported sheets
-├── leads.jsonl                 SearchLead found by any step
-├── failures.jsonl              per-item failures of every step, and reviewed values that were not applied
-├── done/                       inputs a multi-output step has finished, one file per step
-└── report.json                 counts per step and task
-```
-
-## Files and functions
-
-`data` is always the project's data folder; `run_id` names the run in every record's
-provenance. Functions starting with `_` are internal.
-
-### `src/lit_review/store.py` — JSONL storage
-
-| Function | What it does |
-| --- | --- |
-| `load(path, model)` | Reads a JSONL file into records of `model`; `[]` if the file does not exist. |
-| `append(path, items)` | Appends records to a JSONL file (files are append-only). |
-| `write(path, items)` | Replaces a JSONL file with the given records (used for final results). |
-| `latest(items, key)` | Dict `key(item) -> item` where the last record per key wins. |
-| `save(data, result, out)` | Saves a LitKit `StepResult`: outputs to `out`, leads to `leads.jsonl`, failures to `failures.jsonl`. |
-| `log_failures(data, step, run_id, failures)` | Appends failures to `failures.jsonl` with the step and run. |
-| `save_complete(data, result, out, done_step, item_ids, item_of)` | For steps with several outputs per input: an input with any failure keeps none of its outputs (retried next run); inputs without failures are marked done, also when they gave no outputs. |
-| `done_ids(data, step)` / `mark_done(data, step, ids)` | Read / add the inputs a step has finished (`done/<step>.txt`). |
-
-### `src/lit_review/preparation.py` — LitKit module 1: papers and full texts
-
-| Function | What it does |
-| --- | --- |
-| `run_search(data, searcher, query, max_results, *, run_id, date_from, date_to)` | Runs one query with a `Searcher` through LitKit `search` and saves the `SearchResult`. |
-| `import_search(data, importer, path, source, query, run_at, *, run_id)` | Loads a search a person ran in a database's own interface with a `SearchImporter`; checks that it is for this source, query, date and run, then saves it. |
-| `searches(data)` | All saved `SearchResult`s. |
-| `run_dedup(data, dedup)` | Deduplicates the records of all searches with the given function (e.g. LitKit's `deduplicate`); saves `dedup.json` and `papers.jsonl`. |
-| `dedup_result(data)` | The saved `DedupResult`, or `None`. |
-| `import_papers(data, papers_jsonl)` | Instead of search and dedup: takes a given set of papers (LitKit `Paper` records as JSONL). |
-| `papers(data)` | The papers. |
-| `retrievals(data)` | Latest `RetrievalResult` per paper. |
-| `retrieve_fulltexts(data, retrievers, *, run_id, paper_ids)` | Retrieves full texts of the given papers (default: all) that have no retrieval state yet, trying the retrievers in order. A paper no retriever has becomes `needs_upload`. |
-| `upload(data, paper_id, path, *, run_id)` | Records a full text a person uploaded (keeps the earlier attempts). |
-| `mark_unobtainable(data, paper_id, *, run_id)` | Marks a `needs_upload` paper `not_retrieved` (it could not be obtained). |
-| `parse_fulltexts(data, parser, *, run_id)` | Parses every retrieved main file into a `Document` once per parser version (a new upload or a new parser version is parsed again). |
-| `fulltext_documents(data)` | Latest parsed `Document` per paper. |
-
-### `src/lit_review/classification.py` — LitKit module 2: classification tasks
-
-| Function | What it does |
-| --- | --- |
-| `decisions_file(task_id)` / `final_file(task_id)` | Paths of a task's decisions and final decisions (`classification/<task_id>/...`). |
-| `_task_dir(task_id)` | The task's folder; rejects a `task_id` that is not letters, digits, `-` and `_` (it names a folder). |
-| `screening_tasks(text)` | Preset for screening on criteria: builds `abstract-screening` and `fulltext-screening` from `criteria.md` (labels include / exclude / unsure; criteria `I1..`, `E1..`; full-text exclusions must cite criteria). |
-| `tasks(data)` | All saved tasks, by `task_id`. |
-| `save_task(data, task)` | Adds or replaces a task in `tasks.json`; a changed task makes its earlier decisions stale. |
-| `load_task(data, task_id)` | One task. |
-| `decisions(data, task_id)` | Latest decision per paper under the current task version. |
-| `finals(data, task_id)` | The task's final decisions made from current decisions (stale ones no longer count). |
-| `with_label(data, task_id, label)` | Ids of the papers whose final decision has the label, e.g. `("abstract-screening", "include")` or `("study-type", "primary")`. |
-| `classify_papers(data, task_id, classifier, *, run_id, paper_ids, limit)` | Classifies the given papers (default: all) without a current decision on their current document, through LitKit `classify`. An abstract task reads the search record (`Document.from_abstract`); a full-text task only papers with a parsed full text. |
-| `export_review(data, task_id, path, threshold)` | Writes a sheet of the decisions that need a person (abstain label, low or no confidence); returns the number of rows. |
-| `finalize_task(data, task_id, *, run_id, threshold)` | Turns each decision plus its judgments into a `FinalClassification` with LitKit `finalize_classification`; pending decisions wait for the next run. |
-| `_describe(d)` | One line showing a decision on the sheet. |
-
-### `src/lit_review/extraction.py` — LitKit module 3: extraction
-
-| Function | What it does |
-| --- | --- |
-| `load_form(data)` | The extraction form. |
-| `draft_form(data, designer, instructions, *, paper_ids, n_samples)` | Drafts `form.json` with a `FormDesigner` from a few full texts of the given papers (default: any); refuses to overwrite an existing form. |
-| `confirm_form(data)` | Marks the form confirmed (extraction runs only on a confirmed form). |
-| `records(data)` | Extraction records of the current form version from the current full texts. |
-| `_documents(data, paper_ids)` / `_done_step(form)` | The current full texts of the given papers; the done-marker name of a form version (a new form version extracts again). |
-| `run_extraction(data, extractor, *, run_id, paper_ids)` | Fills the form for the full texts of the given papers (default: all) not done yet, through LitKit `extract`; a document with any failure keeps no records and is retried. |
-| `export_review(data, path, threshold)` | Writes a sheet of the records with low or no confidence; returns the number of rows. |
-| `finalize_extraction(data, *, run_id, threshold)` | Turns each record plus its judgments into a `FinalResult` with LitKit `finalize`, and writes the applied values to `table.csv`; pending records wait for the next run. A corrected value of the wrong type for its field is left out and logged in `failures.jsonl`. |
-| `_describe(r)` | One line showing a record on the sheet. |
-
-### `src/lit_review/review.py` — reviewer sheets and judgments (used by modules 2 and 3)
-
-Reviewers fill `reviewer`, `role` (`reviewer` or `adjudicator`; empty means reviewer),
-`action` (`accept` / `correct` / `reject` / `abstain`), `value` (for `correct`: a label, a
-value or JSON) and, for tasks with criteria, `failed_criteria` (e.g. `E1; I2`). Rows without an
-action are skipped.
-
-| Function | What it does |
-| --- | --- |
-| `write_sheet(path, items, shown)` | Writes LitKit `ReviewItem`s as a CSV sheet, with what the model said; never overwrites a sheet. |
-| `read_sheet(path)` | Turns the filled rows into `HumanJudgment`s; raises one error listing every bad row. |
-| `role(h)` | Whether a judgment came from a reviewer or the adjudicator. |
-| `import_review(data, path)` | Reads a filled sheet and stores its judgments in `judgments.jsonl`. |
-| `judgments_by_target(data)` | For each reviewed output: the latest judgment per reviewer and the latest adjudication. |
-| `_value(text)` | Reads a cell as JSON when it is JSON (numbers, lists, objects), else as text. |
-
-### `src/lit_review/report.py` — counts
-
-| Function | What it does |
-| --- | --- |
-| `report(data, *, run_id)` | Writes `report.json`: number of papers; search, dedup and retrieval counts from LitKit `summarize_preparation`; per task the classified and final counts, labels and cited criteria; extraction counts; number of leads. For a screening review these are the PRISMA flow numbers. |
-| `_task(data, task_id)` | Counts of one classification task. |
-| `_extraction(data)` | Extraction counts, or `None` before there is a form. |
-
-### `src/lit_review/impl/` — this pipeline's own implementations (stubs)
-
-Implementations every pipeline needs come from LitKit (`litkit.preparation`, stubs there
-too), in the file of their step: `search` (`PubMedSearcher`, `EuropePMCSearcher`,
-`ArxivSearcher`, `RisImporter`, `deduplicate`), `retrieval` (`EuropePMCRetriever`), `parsing`
-(`JatsParser`, `PdfParser`).
-`impl/` holds only this pipeline's own implementations.
-
-| File | Class / function | Interface | What it will do |
-| --- | --- | --- | --- |
-| `classifiers.py` | `LLMClassifier(client)` | `Classifier` | One model assigns the task's labels (any task: screening, study type, ...). |
-| | `DualReviewerClassifier(client)` | `Classifier` | Reviewer A and B, reconciliation, then a judge. |
-| `extractors.py` | `LLMFormDesigner(client)` | `FormDesigner` | Drafts the form's fields. |
-| | `LLMFormExtractor(client)` | `FormExtractor` | Fills the form, one record per field with located evidence. |
-
-Each class has the one method its interface defines (`classify`, `draft` or `extract`), with the interface's
-signature; the method raises `NotImplementedError` for now. Classes that use an LLM take a
-LitKit `LLMClient`. Models give quotes; implementations
-locate them with `litkit.evidence.locate`.
-
-### `tests/`
-
-| File | What it covers |
-| --- | --- |
-| `conftest.py` | Fake implementations (searcher, dedup, classifier, retriever, parser, form designer, extractor) and `fill`, which fills a sheet as reviewers would. |
-| `test_pipeline.py` | A screening review with fakes (search to report, a reviewer correction, two reviewers agreeing); a given set of papers classified by study type with only primary studies extracted; re-runs doing nothing, sheet errors, an unobtainable paper, revised criteria making decisions stale, a new parser version re-parsing and re-screening, a correction of the wrong type not applied. |
-| `test_impl.py` | Every stub in `impl/` raises `NotImplementedError`. |
-
-## Development
-
-With [uv](https://docs.astral.sh/uv/):
+## Install
 
 ```bash
+git clone https://github.com/IU-Ultraman/LitReview && cd LitReview
 uv sync
-uv run pytest
-uv run ruff check .
+uv run litreview --help
 ```
 
-Without uv (Python 3.11+, pip):
+To use `litreview` from any folder, activate the environment once per terminal:
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements.txt    # pinned versions, LitKit from git, this package (editable), pytest, ruff
-pytest
-ruff check .
+source .venv/bin/activate      # inside the LitReview folder; `litreview` is then on the PATH
 ```
 
-`requirements.txt` is exported from `uv.lock`; after changing dependencies, regenerate it
-with `uv export --no-hashes --format requirements-txt -o requirements.txt`.
+Without it, run `uv run litreview ...` from inside the LitReview folder and name the project
+with `--project <folder>`. Every command takes `--project` (default: the current folder); the
+examples below run inside the project folder.
+
+## The one command to remember
+
+```bash
+litreview status    # every stage: where it stands, what it waits for, the deviations, the next command
+litreview next      # only the next command
+```
+
+Run `status` whenever you are unsure what to do. Example:
+
+```
+✔ protocol        v1 locked 2026-11-20
+✔ identification  300 unique records
+▶ abstract        calibration round 1: 2 disagreements to resolve (R5)
+      calibration round 1: κ 0.75 (0.42–1.00), agreement 92%, n 25
+      → litreview adjudicate abstract
+· retrieval       no abstract includes yet
+deviations from the defaults (justify in the Methods or fix):
+  R4 stages.fulltext.calibration.round_size = 6 (default 10)
+next: litreview adjudicate abstract
+```
+
+`✔` done · `▶` in progress · `…` waiting for people · `✘` failed (read the message) · `·` blocked
+(an earlier stage first).
+
+## A review, step by step
+
+### 0. Create the project and lock the protocol
+
+```bash
+litreview init my-review                 # --type systematic for a systematic review
+cd my-review
+```
+
+Then edit three files:
+
+- **review.toml**: the names in `reviewers` (at least two) and `adjudicator` (the third person
+  who settles disagreements), `registration` if the protocol is registered, and
+  `[implementations]`. Any other setting you change from the defaults is listed as a deviation.
+- **protocol/protocol.md**: the protocol (question, PCC or PICO, sources, planned methods).
+- **protocol/criteria.md**: the eligibility criteria, in this form:
+
+  ```markdown
+  ## Question
+  The research question, as given to the reviewers and the AI.
+  ## Inclusion
+  1. ...                      <- I1
+  ## Exclusion
+  1. ...                      <- E1
+  ## Full-text exclusion      (optional: checks that need the full text)
+  1. ...                      <- FT1
+  ```
+
+```bash
+litreview protocol lock
+```
+
+Screening cannot start before the lock. If the criteria change later:
+`litreview protocol amend --reason "why"`. The calibration and validation of the stages it
+affects then start again.
+
+### 1. Searches
+
+One command per database export, then deduplication across all rounds:
+
+```bash
+litreview search add pubmed.txt  --round 1 --source pubmed --query "<the strategy exactly as run>" --date 2026-05-01
+litreview search add embase.ris  --round 1 --source embase --query "..." --date 2026-05-01
+litreview dedup
+```
+
+A later update is round 2 with the same commands. Only the new records are screened, and if
+the criteria and the classifier are unchanged, the earlier calibration and validation still
+hold.
+
+### 2. Title and abstract screening
+
+**a. Calibration** (both reviewers screen the same papers, blind to the AI):
+
+```bash
+litreview calibrate new abstract         # draws 25 papers; one sheet per reviewer in sheets/outbox/
+# reviewers fill their sheets (see "Filling a sheet") and return them, e.g. to sheets/inbox/
+litreview import sheets/inbox/abstract-calibration-1-Zhaohui.csv sheets/inbox/abstract-calibration-1-Qinglin.csv
+litreview adjudicate abstract            # if they disagree: a sheet for the adjudicator
+litreview import sheets/inbox/abstract-adjudication-01.csv
+```
+
+A round passes at κ ≥ 0.80 and agreement ≥ 75%. Repeat `calibrate new abstract` until the
+latest round passes and there are at least two rounds. If a round fails, discuss the
+disagreements; if the criteria need changing, `protocol amend`, then draw a new round.
+
+**b. Validation** (the AI against the two reviewers' consensus):
+
+```bash
+litreview validate new abstract          # draws 100 new papers; sheets for both reviewers
+litreview import sheets/inbox/abstract-validation-1-*.csv
+litreview adjudicate abstract            # if needed, then import the adjudicator's sheet
+litreview validate run-ai abstract       # the AI screens the same papers; prints κ, sensitivity, specificity
+```
+
+It passes at κ ≥ 0.80 and sensitivity ≥ 0.95. If it fails, change the classifier or its prompt
+and run `validate run-ai abstract` again.
+
+**c. Full run:**
+
+```bash
+litreview screen run abstract            # the AI screens every record; refuses unless a and b passed
+litreview screen export abstract         # sheets for the people the human policy asks for
+litreview import sheets/inbox/abstract-screening-01-*.csv
+litreview adjudicate abstract            # disagreements, then import the adjudicator's sheet
+```
+
+The stage is done when `status` shows `✔ abstract`. After a new search round, run
+`screen run` and `screen export` again for the new records.
+
+### 3. Full texts
+
+```bash
+litreview fulltext retrieve                                   # tries the configured retrievers
+litreview fulltext upload <paper_id> paper.pdf                # a full text found by hand (.pdf, .xml, .html)
+litreview fulltext unavailable <paper_id> --reason cannot-download   # or no-identifier, withdrawn,
+                                                              # not-in-language, other --note "..."
+litreview fulltext parse
+```
+
+`status` lists the papers still waiting for an upload.
+
+### 4. Full-text screening
+
+The same three steps with `fulltext` in place of `abstract`: `calibrate new fulltext` (10 per
+round), `validate new fulltext` (80) and `validate run-ai fulltext`, then `screen run`,
+`screen export`, `import`, `adjudicate`. Every full-text exclusion needs a criterion
+(e.g. `E1` or `FT2`), from the AI or the reviewer.
+
+### 5. Reports
+
+```bash
+litreview report                 # all reports into reports/; or name some: litreview report prisma status
+```
+
+One self-contained HTML file per report (open in a browser, mail to co-authors):
+`status.html`, `prisma.html` (the PRISMA 2020 / PRISMA-ScR flow diagram, split by search round),
+`protocol.html`, `identification.html`, `retrieval.html`, and for each screening stage
+`<stage>-calibration.html`, `<stage>-validation.html` and `<stage>-screening.html`. Each stage
+report ends with a paragraph for the Methods section, generated from the data. The diagram
+says "Not final" and shows the waiting records in grey until every stage is done. Run it again
+after any change.
+
+### 6. Extraction and appraisal
+
+Not in the command line yet. Extraction can be run from Python (`lit_review.extraction`, see
+[docs/API.md](docs/API.md)).
+
+## Filling a sheet
+
+Sheets are CSV files in `sheets/outbox/`, named `<stage>-<purpose>-<round or batch>-<reviewer>.csv`.
+Each reviewer fills only these columns and leaves the others as they are:
+
+| Column | What to write |
+| --- | --- |
+| `decision` | `include` or `exclude` (no "unsure": a person decides) |
+| `failed_criteria` | the criteria an exclusion fails, e.g. `E1` or `E1; FT2` (required at full text) |
+| `confidence` | `high`, `medium` or `low` (optional) |
+| `notes` | anything worth keeping, e.g. where in the paper |
+
+`text` is the abstract, or the path of the full text. `shown` is the AI's decision, and is
+empty on blind sheets (calibration, validation, and screening under the default policy). Rows
+without a decision are skipped, so a sheet can come back in parts and be imported again (the
+latest answer per reviewer counts). Import refuses the whole sheet, naming every bad row, when a
+row is for a paper not on the sheet, the reviewer name was changed, a decision is not
+include/exclude, a criterion is unknown, or a required reason is missing.
+
+## Settings
+
+All settings and their defaults are in [`src/lit_review/defaults.toml`](src/lit_review/defaults.toml);
+`review.toml` only needs what you change. The main ones:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `stages.<stage>.calibration.round_size` | 25 (abstract), 10 (full text) | papers per calibration round |
+| `stages.<stage>.calibration.min_rounds` | 2 | rounds before the gate can open |
+| `stages.<stage>.calibration.kappa_threshold` / `agreement_threshold` | 0.80 / 0.75 | per round |
+| `stages.<stage>.calibration.gate_on` | `latest` | `latest`: the latest round must pass; `pooled`: all rounds together |
+| `stages.<stage>.validation.size` | 100 / 80 | validation papers |
+| `stages.<stage>.validation.kappa_threshold` / `min_sensitivity` | 0.80 / 0.95 | AI vs human consensus |
+| `stages.<stage>.screening.human_policy` | `ai_as_second_reviewer` | see below |
+| `stages.fulltext.screening.require_reasons` | `["exclude"]` | decisions that need criteria |
+
+Human policies for the full run:
+
+| Policy | Who decides each record |
+| --- | --- |
+| `ai_as_second_reviewer` | One reviewer screens every record blind; the AI is the second assessor; disagreements go to the adjudicator. |
+| `dual_human` | Two reviewers screen every record; the AI assists. |
+| `ai_plus_uncertain` | The AI decides; its `unsure` records go to one reviewer; `audit_fraction` of its excludes are re-checked. Listed as a deviation. |
+
+When both reviewers give every paper of a round the same label, κ cannot be computed; the
+round counts as passing the κ threshold and is reported as "κ undefined (100% agreement)".
+
+## Implementations
+
+`[implementations]` in review.toml names a Python function (`module:function`) for each part
+the AI or a data source does. Each function gets the settings and returns the object:
+
+```toml
+[implementations]
+classifier = "my_review.impl:classifier"            # a LitKit Classifier
+search_importer = "my_review.impl:ris_importer"     # a LitKit SearchImporter (search add)
+dedup = "my_review.impl:dedup"                      # list[Paper] -> DedupResult
+retrievers = "my_review.impl:retrievers"            # list of LitKit Retrievers
+parsers = "my_review.impl:parsers"                  # list of LitKit Parsers
+```
+
+A command that needs one that is not set says so. The validation gate is tied to the
+classifier: change the classifier and `screen run` refuses until it is validated again.
+
+## Project folder
+
+```
+my-review/
+├── review.toml          settings that differ from the defaults
+├── protocol/            protocol.md, criteria.md
+├── sheets/outbox/       sheets for the reviewers;  sheets/inbox/ for the returned ones
+├── data/                everything the pipeline stores (JSONL); do not edit by hand
+├── reports/             HTML reports (litreview report)
+└── audit.jsonl          one line per command that changed data
+```
+
+## The 2026 Agentic AI review
+
+```bash
+uv run python scripts/import_agentic_2026.py "<2026 - Agentic AI Evaluation Review>" ai2026
+uv run litreview --project ai2026 status
+```
+
+This imports the review as it was done and shows where it stands and what deviated from the
+guidelines. What it reproduces and what not: [docs/WORKFLOW.md §9](docs/WORKFLOW.md).
+
+## Tests
+
+```bash
+uv run pytest                                     # fake implementations, no network
+LITREVIEW_REGRESSION_DATA="<2026 folder>" uv run pytest tests/test_regression_2026.py
+uv run ruff check src tests scripts
+```

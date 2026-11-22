@@ -103,7 +103,10 @@ pipeline's choices.
 ## Not yet
 
 CLI (it needs real implementations to choose from), UI, calibration gates (e.g. κ ≥ 0.8),
-risk of bias, meta-analysis.
+risk of bias, meta-analysis. The full review lifecycle (protocol, calibration and validation
+gates, human policies, search updates, CLI, per-stage HTML reports) is planned in
+[`WORKFLOW.md`](WORKFLOW.md) ([中文](WORKFLOW.zh.md)), with defaults in
+[`defaults.toml`](../src/lit_review/defaults.toml).
 
 ## Build order
 

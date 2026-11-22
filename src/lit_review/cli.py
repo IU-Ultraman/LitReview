@@ -1,0 +1,209 @@
+"""`litreview`: the command line. `litreview status` shows where the review stands and the
+next command; every other command does one step. See docs/WORKFLOW.md."""
+from __future__ import annotations
+
+import argparse
+import sys
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+from lit_review import preparation as prep
+from lit_review.core import sheets
+from lit_review.core.agreement import kappa_text
+from lit_review.core.config import implementation
+from lit_review.core.project import Project, audit, init
+from lit_review.stages import identification, protocol, retrieval
+from lit_review.stages.screening import ScreeningStage
+from lit_review.workflow import render, status
+
+STAGES = ["abstract", "fulltext"]
+
+
+def _run_id(command: str) -> str:
+    return f"{command}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}"
+
+
+def _paths(paths: list[Path], project: Project) -> str:
+    return "\n".join(f"  {project.rel(p)}" for p in paths) if paths else "  (nothing new)"
+
+
+def cmd_init(a, _):
+    p = init(Path(a.dir), a.type)
+    print(f"created {p.root}: edit review.toml (reviewers, adjudicator, implementations) and protocol/*.md,\n"
+          f"then run `litreview --project {p.root} protocol lock`")
+
+
+def cmd_status(_, p):
+    print(render(p, status(p)))
+
+
+def cmd_next(_, p):
+    nxt = status(p).next
+    print(nxt.command if nxt else "nothing to do")
+
+
+def cmd_protocol(a, p):
+    v = protocol.lock(p) if a.action == "lock" else protocol.amend(p, a.reason or "")
+    print(f"protocol v{v.version} locked; task versions: {v.task_hashes}")
+
+
+def cmd_search(a, p):
+    r = identification.add_search(p, implementation(p.config, "search_importer"), Path(a.file), source=a.source,
+                                  query=a.query, run_at=date.fromisoformat(a.date), search_round=a.round,
+                                  run_id=_run_id("search"))
+    print(f"round {a.round}, {a.source}: {len(r.papers):,} records; next: litreview dedup")
+
+
+def cmd_dedup(_, p):
+    r = prep.run_dedup(p.data, implementation(p.config, "dedup"))
+    audit(p, "dedup", unique=len(r.papers), removed=r.n_removed)
+    print(f"{len(r.papers):,} unique records, {r.n_removed:,} duplicates removed")
+
+
+def cmd_calibrate(a, p):
+    print("calibration sheets (one per reviewer, blind):\n" + _paths(ScreeningStage(a.stage).new_calibration_round(p), p))
+
+
+def cmd_validate(a, p):
+    s = ScreeningStage(a.stage)
+    if a.action == "new":
+        print("validation sheets:\n" + _paths(s.new_validation_set(p), p))
+    else:
+        run = s.run_validation_ai(p, implementation(p.config, "classifier"), run_id=_run_id("validate"))
+        val = s.validation(p)
+        print(f"AI ({run.signature}) screened {run.n} validation papers")
+        if val.ai:
+            print(f"AI vs consensus: {kappa_text(val.ai)}, sensitivity {val.ai.sensitivity:.2f}, "
+                  f"specificity {val.ai.specificity:.2f}, n {val.ai.n} → {'passed' if val.passed else 'failed'}")
+        for r in val.reasons:
+            print(f"  {r}")
+
+
+def cmd_screen(a, p):
+    s = ScreeningStage(a.stage)
+    if a.action == "run":
+        run = s.run(p, implementation(p.config, "classifier"), run_id=_run_id("screen"), force=a.force)
+        print(f"{run.n:,} new AI decisions" + (" (forced: reported as a deviation)" if run.forced else ""))
+    else:
+        print("screening sheets:\n" + _paths(s.export(p), p))
+
+
+def cmd_adjudicate(a, p):
+    path = ScreeningStage(a.stage).adjudicate(p)
+    print(f"adjudication sheet: {p.rel(path)}" if path else "nothing to adjudicate")
+
+
+def cmd_import(a, p):
+    for f in a.files:
+        record, rows = sheets.read(p, Path(f))
+        n = ScreeningStage(record.stage).import_rows(p, record, rows)
+        print(f"{record.sheet}: {n} judgments from {record.reviewer}")
+
+
+def cmd_fulltext(a, p):
+    rid = _run_id("fulltext")
+    if a.action in ("upload", "unavailable") and not a.paper:
+        raise ValueError(f"fulltext {a.action} needs a paper id")
+    if a.action == "upload" and not a.file:
+        raise ValueError("fulltext upload needs the file")
+    if a.action == "unavailable" and not a.reason:
+        raise ValueError(f"fulltext unavailable needs --reason ({', '.join(retrieval.REASONS)})")
+    if a.action == "retrieve":
+        res = retrieval.retrieve(p, implementation(p.config, "retrievers"), run_id=rid)
+        print(f"{len(res.outputs):,} papers tried")
+    elif a.action == "upload":
+        retrieval.upload(p, a.paper, Path(a.file), run_id=rid)
+        print(f"{a.paper}: uploaded")
+    elif a.action == "unavailable":
+        retrieval.unavailable(p, a.paper, a.reason, run_id=rid, note=a.note or "")
+        print(f"{a.paper}: not retrieved ({a.reason})")
+    else:
+        print(f"{retrieval.parse(p, implementation(p.config, 'parsers'), run_id=rid):,} documents parsed")
+
+
+def cmd_report(a, p):
+    from lit_review import reports
+    paths = reports.write(p, a.which or None)
+    print("reports:\n" + _paths(paths, p))
+
+
+def parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="litreview", description=__doc__)
+    ap.add_argument("--project", default=".", help="project folder (default: the current folder)")
+    sub = ap.add_subparsers(dest="command", required=True)
+
+    s = sub.add_parser("init", help="create a project folder")
+    s.add_argument("dir")
+    s.add_argument("--type", choices=["scoping", "systematic"], default="scoping")
+    s.set_defaults(func=cmd_init, needs_project=False)
+    sub.add_parser("status", help="every stage, what it waits for, the next command").set_defaults(func=cmd_status)
+    sub.add_parser("next", help="the next command only").set_defaults(func=cmd_next)
+
+    s = sub.add_parser("protocol", help="lock the protocol, or amend it with a reason")
+    s.add_argument("action", choices=["lock", "amend"])
+    s.add_argument("--reason")
+    s.set_defaults(func=cmd_protocol)
+
+    s = sub.add_parser("search", help="add a database export to a search round")
+    s.add_argument("action", choices=["add"])
+    s.add_argument("file")
+    s.add_argument("--round", type=int, required=True)
+    s.add_argument("--source", required=True, help="database, e.g. pubmed, embase")
+    s.add_argument("--query", required=True, help="the search strategy exactly as run")
+    s.add_argument("--date", required=True, help="when the search ran, YYYY-MM-DD")
+    s.set_defaults(func=cmd_search)
+    sub.add_parser("dedup", help="deduplicate all search rounds").set_defaults(func=cmd_dedup)
+
+    s = sub.add_parser("calibrate", help="draw the next calibration round of a stage")
+    s.add_argument("action", choices=["new"])
+    s.add_argument("stage", choices=STAGES)
+    s.set_defaults(func=cmd_calibrate)
+
+    s = sub.add_parser("validate", help="draw the validation set, or let the AI screen it")
+    s.add_argument("action", choices=["new", "run-ai"])
+    s.add_argument("stage", choices=STAGES)
+    s.set_defaults(func=cmd_validate)
+
+    s = sub.add_parser("screen", help="AI full run, or export the sheets the human policy asks for")
+    s.add_argument("action", choices=["run", "export"])
+    s.add_argument("stage", choices=STAGES)
+    s.add_argument("--force", action="store_true", help="run without passed gates (reported as a deviation)")
+    s.set_defaults(func=cmd_screen)
+
+    s = sub.add_parser("adjudicate", help="sheet of the disagreements for the adjudicator")
+    s.add_argument("stage", choices=STAGES)
+    s.set_defaults(func=cmd_adjudicate)
+
+    s = sub.add_parser("import", help="read filled sheets back")
+    s.add_argument("files", nargs="+")
+    s.set_defaults(func=cmd_import)
+
+    s = sub.add_parser("report", help="write the HTML reports and the PRISMA diagram to reports/")
+    s.add_argument("which", nargs="*", help="e.g. prisma status abstract-calibration (default: all)")
+    s.set_defaults(func=cmd_report)
+
+    s = sub.add_parser("fulltext", help="retrieve, upload, mark unavailable, parse")
+    s.add_argument("action", choices=["retrieve", "upload", "unavailable", "parse"])
+    s.add_argument("paper", nargs="?")
+    s.add_argument("file", nargs="?")
+    s.add_argument("--reason", choices=retrieval.REASONS)
+    s.add_argument("--note")
+    s.set_defaults(func=cmd_fulltext)
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    a = parser().parse_args(argv)
+    try:
+        if getattr(a, "needs_project", True):
+            a.func(a, Project.open(Path(a.project)))
+        else:
+            a.func(a, None)
+    except (ValueError, LookupError, FileExistsError, FileNotFoundError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

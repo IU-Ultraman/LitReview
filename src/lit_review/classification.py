@@ -50,7 +50,8 @@ def final_file(task_id: str) -> str:
 def screening_tasks(text: str) -> list[ClassificationTask]:
     """Preset for relevance screening (e.g. a systematic or scoping review) from criteria.md:
     '## Question' (free text), '## Inclusion' and '## Exclusion' (one criterion per line,
-    '- ' or '1. '; they become I1.., E1..). Gives "abstract-screening" and
+    '- ' or '1. '; they become I1.., E1..), and optionally '## Full-text exclusion' (FT1..,
+    checks that need the full text; full-text task only). Gives "abstract-screening" and
     "fulltext-screening" (full-text exclusions must cite criteria)."""
     sections: dict[str, list[str]] = defaultdict(list)
     current = None
@@ -60,15 +61,17 @@ def screening_tasks(text: str) -> list[ClassificationTask]:
         elif current and line.strip():
             sections[current].append(line.strip())
 
-    def criteria(name: str, prefix: str) -> list[Criterion]:
-        return [Criterion(id=f"{prefix}{i}", kind=name, text=re.sub(r"^(\d+\.|-)\s*", "", t))
+    def criteria(name: str, prefix: str, kind: str | None = None) -> list[Criterion]:
+        return [Criterion(id=f"{prefix}{i}", kind=kind or name, text=re.sub(r"^(\d+\.|-)\s*", "", t))
                 for i, t in enumerate(sections[name], start=1)]
 
     common = {"instructions": "\n".join(sections["question"]), "labels": ["include", "exclude", "unsure"],
-              "criteria": criteria("inclusion", "I") + criteria("exclusion", "E"), "abstain_label": "unsure"}
-    return [ClassificationTask(task_id="abstract-screening", input="abstract", **common),
+              "abstain_label": "unsure"}
+    both = criteria("inclusion", "I") + criteria("exclusion", "E")
+    fulltext_only = criteria("full-text exclusion", "FT", "exclusion")
+    return [ClassificationTask(task_id="abstract-screening", input="abstract", criteria=both, **common),
             ClassificationTask(task_id="fulltext-screening", input="fulltext", reasons_required_for=["exclude"],
-                               **common)]
+                               criteria=both + fulltext_only, **common)]
 
 
 def tasks(data: Path) -> dict[str, ClassificationTask]:
@@ -111,11 +114,13 @@ def with_label(data: Path, task_id: str, label: str) -> set[str]:
 
 
 def classify_papers(data: Path, task_id: str, classifier: Classifier, *, run_id: str,
-                    paper_ids: set[str] | None = None, limit: int | None = None) -> StepResult[Classification]:
+                    paper_ids: set[str] | None = None, limit: int | None = None,
+                    redo: bool = False) -> StepResult[Classification]:
     """Classifies the given papers (default: all) that have no current decision on their
-    current document. An abstract task reads the search record (`Document.from_abstract`); a
-    full-text task only papers with a parsed full text. A revised abstract or a re-parsed
-    full text is classified again."""
+    current document (redo: also those that have one, e.g. with another classifier). An
+    abstract task reads the search record (`Document.from_abstract`); a full-text task only
+    papers with a parsed full text. A revised abstract or a re-parsed full text is classified
+    again."""
     task = load_task(data, task_id)
     ps = [p for p in papers(data) if paper_ids is None or p.paper_id in paper_ids]
     if task.input == "abstract":
@@ -126,8 +131,8 @@ def classify_papers(data: Path, task_id: str, classifier: Classifier, *, run_id:
         docs = {p.paper_id: full[p.paper_id] for p in ps if p.paper_id in full}
     # done: a current decision on the paper's current document, or made from metadata alone
     # (document_id None, e.g. from PubMed publication types)
-    done = {d.paper_id for d in decisions(data, task_id) if d.paper_id in docs
-            and d.document_id in (None, docs[d.paper_id].document_id)}
+    done = set() if redo else {d.paper_id for d in decisions(data, task_id) if d.paper_id in docs
+                               and d.document_id in (None, docs[d.paper_id].document_id)}
     todo = [p for p in ps if p.paper_id in docs and p.paper_id not in done][:limit]
     return save(data, classify(todo, task, classifier, run_id=run_id, documents=docs), decisions_file(task_id))
 
