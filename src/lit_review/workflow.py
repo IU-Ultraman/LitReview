@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from lit_review.core.config import Deviation, deviations
 from lit_review.core.project import Project
 from lit_review.stages.base import Action, Stage, StageState
+from lit_review.stages.extraction import ExtractionStage
 from lit_review.stages.identification import IdentificationStage
 from lit_review.stages.protocol import ProtocolStage
 from lit_review.stages.retrieval import RetrievalStage
@@ -13,9 +14,9 @@ from lit_review.stages.screening import ScreeningStage
 
 
 def stages(project: Project) -> list[Stage]:
-    """The stage list of the review type (extraction, appraisal and reporting come later)."""
+    """The stage list of the review type (appraisal comes later)."""
     return [ProtocolStage(), IdentificationStage(), ScreeningStage("abstract"), RetrievalStage(),
-            ScreeningStage("fulltext")]
+            ScreeningStage("fulltext"), ExtractionStage()]
 
 
 def stage(project: Project, name: str) -> Stage:

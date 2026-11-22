@@ -309,6 +309,72 @@ def screening_page(project: Project, stage: str):
 # --- writing ---------------------------------------------------------------------
 
 
+# --- extraction ------------------------------------------------------------------
+
+
+def extraction_page(project: Project):
+    from lit_review.stages import extraction as ex
+    f, pop, cfg = ex.form(project), ex.population(project), project.config.stages.extraction
+    if f is None:
+        body = "<p class=note>No confirmed extraction form yet (protocol/extraction_form.md, then "
+        body += "<code>litreview form confirm</code>).</p>"
+        return "extraction.html", "Data extraction", body
+    ai, finals = ex.ai_records(project), ex.finals(project)
+    pop_set = set(pop)
+    recs = [r for (p, _), r in ai.items() if p in pop_set]
+    corr = ex.corrections(project)
+    by_field: dict[str, Counter] = {x.name: Counter() for x in f.fields}
+    for r in recs:
+        h, a = corr.get(r.record_id, (None, None))
+        c = by_field[r.field]
+        c["records"] += 1
+        c["not reported"] += r.value is None
+        if h is not None:
+            c["checked"] += 1
+            c["corrected by reviewer"] += h.action == "correct"
+        if a is not None:
+            c["adjudicated"] += 1
+            c["final corrected"] += a.action == "correct"
+        elif h is not None and h.action == "correct" and not cfg.run.adjudicate_corrections:
+            c["final corrected"] += 1
+    rounds = [ex.evaluate_pilot(project, s) for s in ex.pilots(project)]
+    n_checked = sum(c["checked"] for c in by_field.values())
+    n_corr = sum(c["final corrected"] for c in by_field.values())
+    body = kpis([("form version", f"v{f.version}"), ("fields", n(len(f.fields))), ("included studies", n(len(pop))),
+                 ("AI records", n(len(recs))), ("checked by a person", n(n_checked)),
+                 ("corrected", n(n_corr)), ("final", n(len(finals)))])
+    body += "<h2>Pilot of the form (R11)</h2>" + table(
+        ["Round", "Papers", "Reviewers agree", "AI agrees with consensus", "Result"],
+        [[r.round, n(len(r.papers)), pct(r.human), pct(r.ai),
+          verdict(ex.pilot_passed(project, r) if r.complete else None, "" if r.complete else "incomplete")]
+         for r in rounds], {1, 2, 3})
+    if rounds:
+        thr = cfg.pilot.field_agreement_threshold
+        low = [x for x in rounds[-1].fields if (x.human is not None and x.human < thr) or (x.ai is not None and x.ai < thr)]
+        body += f"<h3>Fields below {pct(thr)} in round {rounds[-1].round}</h3>" + table(
+            ["Field", "Papers", "Reviewers agree", "AI agrees"], [[x.field, n(x.n), pct(x.human), pct(x.ai)] for x in low],
+            {1, 2, 3})
+    for d in ex.ExtractionStage().deviations(project):
+        body += f"<p class=bad>Deviation: {esc(d.note)}</p>"
+    body += "<h2>Checking of the AI records (R12), by field</h2>" + table(
+        ["Field", "Records", "Not reported", "Checked", "Corrected by reviewer", "Adjudicated", "Final corrected",
+         "Error rate"],
+        [[k, n(c["records"]), n(c["not reported"]), n(c["checked"]), n(c["corrected by reviewer"]),
+          n(c["adjudicated"]), n(c["final corrected"]), pct(c["final corrected"] / c["checked"] if c["checked"] else None)]
+         for k, c in by_field.items()], {1, 2, 3, 4, 5, 6, 7})
+    piloted = [f"{n(len(r.papers))} studies (round {r.round}; reviewers agreed on {pct(r.human)} of items, "
+               f"the AI agreed with their consensus on {pct(r.ai)})" for r in rounds]
+    pilot = f"The form was piloted on {_and(piloted)}. " if rounds else "The form was not piloted. "
+    verify = ("A reviewer checked every AI record against the full text" if cfg.run.verification == "every_record"
+              else f"A reviewer checked a random {pct(cfg.run.sample_fraction)} of the AI records")
+    text = (f"Data were charted with a form of {len(f.fields)} fields (version {f.version}). {pilot}"
+            f"The AI extracted every included study ({n(len(pop))}). {verify}"
+            f"{'; corrections were confirmed by a third reviewer' if cfg.run.adjudicate_corrections else ''}. "
+            f"{n(n_checked)} of {n(len(recs))} records were checked and {n(n_corr)} "
+            f"({pct(n_corr / n_checked if n_checked else None)}) were corrected.")
+    return "extraction.html", "Data extraction", body + methods(text)
+
+
 def builders(project: Project) -> dict:
     out = {"status": status_page, "prisma": prisma_page, "protocol": protocol_page,
            "identification": identification_page, "retrieval": retrieval_page}
@@ -316,6 +382,7 @@ def builders(project: Project) -> dict:
         out[f"{st}-calibration"] = lambda p, st=st: calibration_page(p, st)
         out[f"{st}-validation"] = lambda p, st=st: validation_page(p, st)
         out[f"{st}-screening"] = lambda p, st=st: screening_page(p, st)
+    out["extraction"] = extraction_page
     return out
 
 

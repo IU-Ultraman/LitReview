@@ -106,9 +106,9 @@ class Stage(Protocol):
 
 ### 4.5 数据提取（charting）
 
-1. `form draft`（AI 起草）→ 人工编辑 → `form confirm` 锁定。修改已确认的表单，预试和所有已提取的记录都会失效。
-2. **预试（R11）**：两位审稿人和 AI 提取同样的 `size` 篇。对每个必填字段，算两人之间的一致性，以及 AI 与两人共识的一致性。低于 `field_agreement_threshold` 的字段会列出来，修改表单或提取说明后重新预试，最多 `max_rounds` 轮。
-3. **全量（R12）**：AI 提取全部纳入研究，每条记录由一人核查。只核查一部分样本也可以，但会作为偏离报告。人对 AI 结果的修改有争议时，交给裁决人。
+1. 在 `protocol/extraction_form.md` 写表单（markdown 表格），`form confirm` 锁定。修改已确认的表单就成为新版本，预试和所有已提取的记录都要重来。
+2. **预试（R11）**：两位审稿人盲提同样的 `size` 篇，AI 也提取这几篇（`extract pilot new`、`extract pilot run-ai`）；两人不一致的项交给裁决人。两人之间的一致率、AI 与两人共识的一致率都达到 `field_agreement_threshold` 才算通过；每个字段的一致率都列在报告里，低于门限的字段会列出来。自由文本字段只比较"有没有报告"，具体措辞在核对时由人检查。没通过就澄清字段说明后再试一轮，最多 `max_rounds` 轮，之后必须改表单。
+3. **全量（R12）**：AI 提取全部纳入研究（`extract run`），每条记录由一位审稿人核对（`extract export`）。只核对一部分样本也可以，但会作为偏离报告。`adjudicate_corrections` 打开时（默认），审稿人的每处修改都交给裁决人确认。最终结果写到 `data/extraction/table.csv`。
 
 ### 4.6 质量评价
 
@@ -160,7 +160,7 @@ deviations: none
 
 ## 7. HTML 报告
 
-`litreview report [名称]` 把报告写到 `reports/` 下，每份是独立文件（CSS 和 SVG 内联，支持浅色和深色），每次都由数据重新生成。每份阶段报告最后有一段可以改写进论文 Methods 的文字。已完成：status、prisma、protocol、identification、retrieval，以及每个筛选阶段的三份报告；提取和质量评价的报告随这两个阶段一起做。
+`litreview report [名称]` 把报告写到 `reports/` 下，每份是独立文件（CSS 和 SVG 内联，支持浅色和深色），每次都由数据重新生成。每份阶段报告最后有一段可以改写进论文 Methods 的文字。已完成：status、prisma、protocol、identification、retrieval、每个筛选阶段的三份报告，以及 extraction；质量评价的报告随这个阶段一起做。
 
 | 报告 | 内容 |
 | --- | --- |
@@ -216,6 +216,8 @@ deviations: none
 | 全文逐篇最终决定 | — | 2 篇不同 | V6 验证集里那位审稿人和 AI 意见不同的论文：2026 年保留了 AI 的决定，pipeline 用人工标签。 |
 | 全文筛选数 | 833 | 本阶段 793 | 38 篇在 V5 摘要筛选中被排除，却仍做了全文筛选（其中 9 篇纳入）；不计入本阶段，并列为偏离（R14）。 |
 
+**数据提取。** 导入器把 `_extract/schema.py` 转成 `protocol/extraction_form.md`（94 个字段；enum、bool、rob 变成 category，multi 变成 list），把 `_raw_results.json` 里 302 篇论文每个字段的结果变成一条 AI 记录（提取模型 A、B 和裁判作为组成部分），把 `Human Validated/` 里的文件变成审稿人的核对。Qinglin、Hao、Zhaohui 返回的是整行（分别 60、60、58 篇）：这些论文的每个字段都算核对过，值有改动的算修改。Xuguang 和 Yuhang 返回的是错误清单：只导入清单里的提取错误和格式规范化，作为修改；他们负责的论文的其他记录算未核对。结果：16,944 次核对，305 处修改（最多的是 evaluation_paradigm 21%、dataset_size_total 18%、clinical_domain 18%、task_type 17%）。"Human Confirmed.xlsx" 和 "Original.xlsx" 内容完全相同：这些修改从来没有写回汇总表；这里写回了。302 篇中有 291 篇在 pipeline 里是最终纳入（另外 11 篇来自缺失的第二轮返回表）；有 208 篇纳入文献还没有提取。没有做提取表的试提取（R11，偏离），修改也没有经过第二个人确认。
+
 导入后 `litreview status` 列出的**偏离**（每一项要么修正，要么在论文里说明理由）：摘要校准第 2 轮 κ 0.77，按合并 κ 放行（R4）；校准分歧从未解决（R5）；验证集每篇只有一位审稿人（R7）；没有敏感度门限（R7）；全文校准和验证表显示了 AI 的结果（R8）；`ai_plus_uncertain` 且没有抽查（R6）；全文排除没有要求写理由（R10）；38 篇在本阶段之外做了全文筛选（R14）；没有注册（R1）；157 个摘要最终决定依赖低置信度的人工判断（列出，由团队决定）。数据里看不出来、所以没有列出的：筛选过程中 prompt 从 V3 改到 V5，以及早先的 pipeline 让 19 篇人工纳入的文献没进全文（两者都写在 protocol.md 里）。
 
 ## 10. 实施顺序
@@ -227,11 +229,12 @@ deviations: none
 3. **已完成。** `core/sampling.py`、`core/sheets.py`、`core/agreement.py`、`core/gates.py`；校准和验证在 `stages/screening.py` 里。κ 和 CI 能重现 2026 年的数字（0.89、0.77，合并 0.86 [0.66–1.00]）；门控没通过时全量运行被拒绝。
 4. **已完成。** `core/policy.py`，以及带三种策略和裁决的全量阶段。
 5. **已完成。** 带轮次的 `stages/identification.py`；带原因的 `stages/retrieval.py`。
-6. `stages/extraction.py`（预试、全量、核查）和 `stages/appraisal.py`。
-7. **已完成。** 报告和 PRISMA 流程图（`litreview report`，`src/lit_review/reports/`）；提取和质量评价的报告随这两个阶段一起做。
-8. **已完成。** 导入器和回归测试（§9）。README 和 DESIGN.md 还没更新。
+6. **已完成。** `stages/extraction.py`（表单、预试、全量、核查、裁决）和 `extraction.html`。待做：`stages/appraisal.py`。
+7. **已完成。** 报告和 PRISMA 流程图（`litreview report`，`src/lit_review/reports/`）。
+8. **已完成。** 导入器和回归测试（§9），包括数据提取。
+9. **已完成。** 内置实现（`src/lit_review/impl/`）：RIS / MEDLINE / BibTeX 导入和去重（用 2026 原始导出文件检查过：每个文件的条数都对上；去重后 1,975 条，2026 是 1,977 条，差的 2 条是同一 DOI 下改了标题的预印本）、Europe PMC 全文获取、PDF / JATS / HTML 解析（抽样的 25 个 2026 PDF 全部解析成功）、两个模型加裁判的分类器和提取器（用模拟的 LLM 回复测试过，还没接真实模型跑）。
 
-不在本方案内：真实的检索器、分类器、提取器（目前还是 stub）。工作流先用假实现搭好、测通。
+还没做：通过 API 检索数据库、质量评价、用真实模型跑分类器和提取器。
 
 ## 11. 参考来源
 

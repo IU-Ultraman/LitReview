@@ -15,11 +15,12 @@ SAMPLES = "samples.jsonl"
 
 
 class Sample(BaseModel):
-    """A calibration round or a validation set of one stage, under one task version."""
+    """A calibration round or a validation set of one stage, under one task version (extraction:
+    a pilot round under one form version)."""
 
     sample_id: str  # "<stage>-<kind>-<round>", e.g. "abstract-calibration-2"
     stage: str
-    kind: Literal["calibration", "validation"]
+    kind: Literal["calibration", "validation", "pilot"]
     round: int
     task_hash: str
     seed: int

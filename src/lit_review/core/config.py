@@ -93,16 +93,22 @@ class ProtocolSettings(_Model):
 
 class Implementations(_Model):
     classifier: str
+    extractor: str
     search_importer: str
     dedup: str
     retrievers: str
     parsers: str
 
 
+class LLM(_Model):
+    models: dict[str, str]  # operation (e.g. "screening.judge") -> LitKit model registry name
+
+
 class Config(_Model):
     review: ReviewSettings
     protocol: ProtocolSettings
     implementations: Implementations
+    llm: LLM
     stages: Stages
 
     def appraisal_on(self) -> bool:

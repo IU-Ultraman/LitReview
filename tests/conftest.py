@@ -219,3 +219,34 @@ def make_retrievers(cfg):
 
 def make_parsers(cfg):
     return [FakeParser()]
+
+
+def extraction_gold(paper_id: str, field: str) -> str:
+    """What a careful reviewer writes on an extraction sheet for the corpus papers."""
+    text = next(p.abstract for p in corpus(60) if p.paper_id == paper_id)
+    if field == "sample_size":
+        return re.search(r"(\d+) participants", text).group(1)
+    return "biobank" if "biobank" in text else "NR"
+
+
+class FormFakeExtractor:
+    """Fills the test form (sample_size: number, setting: category biobank | clinic) correctly."""
+
+    strategy = "fake-form"
+
+    def extract(self, document, form, annotations):
+        rid = hashlib.sha1(document.document_id.encode()).hexdigest()[:8]
+        out = []
+        for f in form.fields:
+            m = re.search(r"(\d+) participants" if f.name == "sample_size" else "biobank", document.text)
+            value = None if m is None else (float(m.group(1)) if f.name == "sample_size" else "biobank")
+            out.append(ExtractionRecord(
+                record_id=f"{rid}:{f.name}", paper_id=document.paper_id, document_id=document.document_id,
+                form_id=form.form_id, form_version=form.version, field=f.name, value=value,
+                status="reported" if m else "not_reported", evidence=evidence.locate(m.group(), document) if m else [],
+                confidence=0.9, provenance=prov(self.strategy)))
+        return out
+
+
+def make_extractor(cfg):
+    return FormFakeExtractor()

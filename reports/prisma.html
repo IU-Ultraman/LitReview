@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PRISMA flow diagram</title><style>
+:root { --bg:#ffffff; --fg:#1f2328; --muted:#5f6670; --line:#d0d4d9; --soft:#f4f5f7; --accent:#2f5d9e;
+        --ok:#1f7a3f; --bad:#b3261e; --warn:#8a5a00; --box:#ffffff; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg:#16181c; --fg:#e6e8eb; --muted:#9aa1ab; --line:#3a3f47; --soft:#1f2227;
+        --accent:#8fb4ee; --ok:#6cc58a; --bad:#f08a80; --warn:#e0b45c; --box:#1c1f24; }
+}
+:root[data-theme="dark"] { --bg:#16181c; --fg:#e6e8eb; --muted:#9aa1ab; --line:#3a3f47; --soft:#1f2227;
+        --accent:#8fb4ee; --ok:#6cc58a; --bad:#f08a80; --warn:#e0b45c; --box:#1c1f24; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 980px; margin: 0 auto; padding: 24px 16px 64px; }
+header.top { border-bottom:1px solid var(--line); padding-bottom:12px; margin-bottom:20px; }
+header.top .project { color:var(--muted); font-size:13px; }
+nav { font-size:13px; margin-top:8px; display:flex; flex-wrap:wrap; gap:4px 14px; }
+nav a { color:var(--accent); text-decoration:none; } nav a:hover { text-decoration:underline; }
+nav a.here { color:var(--fg); font-weight:600; }
+h1 { font-size:24px; margin:4px 0 0; } h2 { font-size:18px; margin:28px 0 8px; } h3 { font-size:15px; margin:18px 0 6px; }
+p.note, .muted { color:var(--muted); }
+.table-wrap { overflow-x:auto; }
+table { border-collapse:collapse; width:100%; margin:8px 0 4px; font-size:14px; }
+thead th { border-top:1.5px solid var(--fg); border-bottom:1px solid var(--fg); text-align:left; font-weight:600; padding:6px 8px; }
+tbody td { padding:5px 8px; vertical-align:top; }
+tbody tr:last-child td { border-bottom:1.5px solid var(--fg); }
+td.num, th.num { text-align:right; font-variant-numeric: tabular-nums; white-space:nowrap; }
+.ok { color:var(--ok); font-weight:600; } .bad { color:var(--bad); font-weight:600; } .warn { color:var(--warn); font-weight:600; }
+.methods { background:var(--soft); border-left:3px solid var(--accent); padding:10px 14px; margin:10px 0; }
+.kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin:12px 0; }
+.kpi { background:var(--soft); padding:10px 12px; border-radius:6px; }
+.kpi .v { font-size:22px; font-weight:600; font-variant-numeric: tabular-nums; } .kpi .l { font-size:12px; color:var(--muted); }
+pre { background:var(--soft); padding:10px 12px; overflow-x:auto; font-size:13px; white-space:pre-wrap; }
+svg { color:var(--fg); }
+svg text { fill:var(--fg); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+svg .box { fill:var(--box); stroke:var(--fg); stroke-width:1.2; }
+svg .phase { fill:var(--soft); stroke:var(--line); }
+svg .arrow { stroke:var(--fg); stroke-width:1.2; fill:none; marker-end:url(#arrowhead); }
+svg .pending { fill:var(--muted); font-style:italic; }
+footer { margin-top:40px; color:var(--muted); font-size:12px; border-top:1px solid var(--line); padding-top:8px; }
+</style></head>
+<body><main>
+<header class="top"><div class="project">ai2026 · LitReview report</div><h1>PRISMA flow diagram</h1><nav><a href="status.html">Status</a> <a href="prisma.html" class=here>PRISMA flow</a> <a href="protocol.html">Protocol</a> <a href="identification.html">Identification</a> <a href="abstract-calibration.html">Abstract calibration</a> <a href="abstract-validation.html">Abstract validation</a> <a href="abstract-screening.html">Abstract screening</a> <a href="retrieval.html">Retrieval</a> <a href="fulltext-calibration.html">Full-text calibration</a> <a href="fulltext-validation.html">Full-text validation</a> <a href="fulltext-screening.html">Full-text screening</a> <a href="extraction.html">Extraction</a></nav></header>
+<p class="warn">Not final: some records still wait for a decision, a retrieval or a parse (shown in grey). Regenerate when `litreview status` shows every stage done.</p><svg viewBox="0 0 960 834" width="100%" role="img" aria-label="PRISMA flow diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="arrowhead" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="currentColor"/></marker></defs>
+<rect class="phase" x="4" y="10" width="34" height="156" rx="4"/>
+<text x="21" y="88.0" font-size="13" font-weight="600" text-anchor="middle" transform="rotate(-90 21 88.0)" dominant-baseline="middle">Identification</text>
+<rect class="phase" x="4" y="200" width="34" height="536" rx="4"/>
+<text x="21" y="468.0" font-size="13" font-weight="600" text-anchor="middle" transform="rotate(-90 21 468.0)" dominant-baseline="middle">Screening</text>
+<rect class="phase" x="4" y="770" width="34" height="54" rx="4"/>
+<text x="21" y="797.0" font-size="13" font-weight="600" text-anchor="middle" transform="rotate(-90 21 797.0)" dominant-baseline="middle">Included</text>
+<rect class="box" x="52" y="10" width="420" height="156" rx="3"/>
+<text x="62" y="33.6" font-size="13" font-weight="600">Records identified from databases (n = 2,731)</text>
+<text x="62" y="50.6" font-size="13">ACM DL (n = 58)</text>
+<text x="62" y="67.6" font-size="13">Embase (n = 689)</text>
+<text x="62" y="84.6" font-size="13">IEEE Xplore (n = 263)</text>
+<text x="62" y="101.6" font-size="13">PubMed (n = 439)</text>
+<text x="62" y="118.6" font-size="13">Web of Science (n = 563)</text>
+<text x="62" y="135.6" font-size="13">arXiv (n = 719)</text>
+<text x="62" y="152.6" font-size="13">round 1: 1,711 · round 2: 1,020</text>
+<rect class="box" x="520" y="10" width="430" height="71" rx="3"/>
+<text x="530" y="33.6" font-size="13" font-weight="600">Records removed before screening:</text>
+<text x="530" y="50.6" font-size="13">Duplicate records (n = 754)</text>
+<text x="530" y="67.6" font-size="13">round 1: 445 · round 2: 309</text>
+<path class="arrow" d="M472 45.5 L518 45.5"/>
+<path class="arrow" d="M262.0 166 L262.0 198"/>
+<rect class="box" x="52" y="200" width="420" height="54" rx="3"/>
+<text x="62" y="223.6" font-size="13" font-weight="600">Records screened (n = 1,977)</text>
+<text x="62" y="240.6" font-size="13">round 1: 1,266 · round 2: 711</text>
+<rect class="box" x="520" y="200" width="430" height="88" rx="3"/>
+<text x="530" y="223.6" font-size="13" font-weight="600">Records excluded (n = 1,066)</text>
+<text x="530" y="240.6" font-size="13">round 1: 702 · round 2: 364</text>
+<text x="530" y="257.6" font-size="13">by the AI alone 782, people 284</text>
+<text x="530" y="274.6" font-size="13" class="pending">Awaiting a final decision (n = 2)</text>
+<path class="arrow" d="M472 227.0 L518 227.0"/>
+<path class="arrow" d="M262.0 254 L262.0 320"/>
+<rect class="box" x="52" y="322" width="420" height="54" rx="3"/>
+<text x="62" y="345.6" font-size="13" font-weight="600">Reports sought for retrieval (n = 909)</text>
+<text x="62" y="362.6" font-size="13">round 1: 562 · round 2: 347</text>
+<rect class="box" x="520" y="322" width="430" height="139" rx="3"/>
+<text x="530" y="345.6" font-size="13" font-weight="600">Reports not retrieved (n = 116)</text>
+<text x="530" y="362.6" font-size="13">other: abstract only (no full text exists) (n = 58)</text>
+<text x="530" y="379.6" font-size="13">cannot-download (n = 45)</text>
+<text x="530" y="396.6" font-size="13">no-identifier (n = 9)</text>
+<text x="530" y="413.6" font-size="13">withdrawn: removed from publisher (n = 2)</text>
+<text x="530" y="430.6" font-size="13">not-in-language (n = 1)</text>
+<text x="530" y="447.6" font-size="13">cannot-download: PDF is a login page (n = 1)</text>
+<path class="arrow" d="M472 349.0 L518 349.0"/>
+<path class="arrow" d="M262.0 376 L262.0 493"/>
+<rect class="box" x="52" y="495" width="420" height="54" rx="3"/>
+<text x="62" y="518.6" font-size="13" font-weight="600">Reports assessed for eligibility (n = 793)</text>
+<text x="62" y="535.6" font-size="13">round 1: 505 · round 2: 288</text>
+<rect class="box" x="520" y="495" width="430" height="241" rx="3"/>
+<text x="530" y="518.6" font-size="13" font-weight="600">Reports excluded (n = 203):</text>
+<text x="530" y="535.6" font-size="13">I1: AGENTIC AI SYSTEM (n = 69)</text>
+<text x="530" y="552.6" font-size="13">E1: NO DYNAMIC DECISION-MAKING (n = 69)</text>
+<text x="530" y="569.6" font-size="13">reason not recorded (n = 40)</text>
+<text x="530" y="586.6" font-size="13">I3: EVALUATION REPORTED (n = 5)</text>
+<text x="530" y="603.6" font-size="13">E2: NO EVALUATION (n = 5)</text>
+<text x="530" y="620.6" font-size="13">FT1: AGENTIC-CLAIM CONTRADICTION (n = 5)</text>
+<text x="530" y="637.6" font-size="13">I2: HEALTHCARE / CLINICAL / BIOMEDICAL APPLICATION (n = 3)</text>
+<text x="530" y="654.6" font-size="13">E7: WRONG PUBLICATION TYPE (n = 3)</text>
+<text x="530" y="671.6" font-size="13">E6: NON-RESEARCH ARTIFACT (n = 2)</text>
+<text x="530" y="688.6" font-size="13">I4: PUBLICATION DATE 2023 OR LATER (n = 1)</text>
+<text x="530" y="705.6" font-size="13">E4: NOT HEALTHCARE (n = 1)</text>
+<text x="530" y="722.6" font-size="13" class="pending">Awaiting a final decision (n = 91)</text>
+<path class="arrow" d="M472 522.0 L518 522.0"/>
+<path class="arrow" d="M262.0 549 L262.0 768"/>
+<rect class="box" x="52" y="770" width="420" height="54" rx="3"/>
+<text x="62" y="793.6" font-size="13" font-weight="600">Sources of evidence included in review (n = 499)</text>
+<text x="62" y="810.6" font-size="13">round 1: 320 · round 2: 179</text>
+</svg><p class="note">40 full-text decisions on papers the abstract stage excluded are not counted (deviation R14).</p><h2>The numbers</h2><div class="table-wrap"><table><thead><tr><th>Box</th><th class="num">n</th></tr></thead><tbody><tr><td>Records identified</td><td class="num">2,731</td></tr><tr><td>Duplicates removed</td><td class="num">754</td></tr><tr><td>Records screened</td><td class="num">1,977</td></tr><tr><td>Records excluded</td><td class="num">1,066</td></tr><tr><td>Records awaiting a decision</td><td class="num">2</td></tr><tr><td>Reports sought</td><td class="num">909</td></tr><tr><td>Reports not retrieved</td><td class="num">116</td></tr><tr><td>Reports awaiting retrieval</td><td class="num">0</td></tr><tr><td>Reports assessed</td><td class="num">793</td></tr><tr><td>Reports excluded</td><td class="num">203</td></tr><tr><td>Reports awaiting a decision</td><td class="num">91</td></tr><tr><td>Included</td><td class="num">499</td></tr></tbody></table></div><h2>For the Methods section</h2><div class="methods">The searches of ACM DL, Embase, IEEE Xplore, PubMed, Web of Science and arXiv identified 2,731 records; after 754 duplicates were removed, 1,977 records were screened on title and abstract and 1,066 were excluded. Of 909 reports sought, 116 could not be retrieved; 793 were assessed in full text and 203 excluded, leaving 499 sources of evidence included. The search was run in 2 rounds; the diagram gives each count by round.</div><p class="note">Generated from the data; check it before use.</p>
+<footer>Generated 2026-11-22 01:54 UTC by <code>litreview report</code> from the project data; regenerate after any change.</footer>
+</main></body></html>

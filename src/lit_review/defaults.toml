@@ -17,11 +17,22 @@ seed = 42
 registration = ""                # e.g. an OSF id; empty is a deviation (PRISMA-ScR item 5)
 
 [implementations]                # "module:function"; each function takes the Config
-classifier = ""                  # returns a LitKit Classifier
-search_importer = ""             # returns a LitKit SearchImporter (search add)
-dedup = ""                       # returns a function list[Paper] -> DedupResult
-retrievers = ""                  # returns a list of LitKit Retrievers
-parsers = ""                     # returns a list of LitKit Parsers
+classifier = "lit_review.impl.classifiers:classifier"   # returns a LitKit Classifier
+extractor = "lit_review.impl.extractors:extractor"      # returns a LitKit FormExtractor
+search_importer = "lit_review.impl.search:importer"     # returns a LitKit SearchImporter (search add)
+dedup = "lit_review.impl.search:dedup"                  # returns a function list[Paper] -> DedupResult
+retrievers = "lit_review.impl.retrieval:retrievers"     # returns a list of LitKit Retrievers
+parsers = "lit_review.impl.parsing:parsers"             # returns a list of LitKit Parsers
+
+[llm]                            # models for the built-in classifier and extractor (OpenRouter,
+                                 # OPENROUTER_API_KEY); names from LitKit's model registry
+[llm.models]                     # operation -> model
+"screening.reviewer_a" = "claude_haiku_4_5"
+"screening.reviewer_b" = "gemini_2_5_flash"
+"screening.judge" = "claude_sonnet_4_6"
+"extraction.extractor_a" = "claude_haiku_4_5"
+"extraction.extractor_b" = "gemini_2_5_flash"
+"extraction.judge" = "claude_sonnet_4_6"
 
 # ---------------------------------------------------------------- abstract screening
 [stages.abstract.calibration]    # pilot: both reviewers, same papers, independent

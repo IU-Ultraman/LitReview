@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 
 import pytest
-from conftest import corpus, gold
+from conftest import corpus, extraction_gold, gold
 
 from lit_review import classification as cl
 from lit_review.cli import main
@@ -30,6 +30,7 @@ adjudicator = "Cat"
 registration = "OSF-TEST"
 [implementations]
 classifier = "conftest:make_classifier"
+extractor = "conftest:make_extractor"
 search_importer = "conftest:make_importer"
 dedup = "conftest:make_dedup"
 retrievers = "conftest:make_retrievers"
@@ -234,9 +235,11 @@ def test_review_with_ai_as_second_reviewer(root, capsys):
     assert stage_state(root, "fulltext").status == "done"
     assert all(f.failed_criteria for f in cl.finals(data, "fulltext-screening") if f.labels == ["exclude"])
 
+    extract(root, capsys)
+
     ok(root, "report")
     from lit_review.reports import builders, prisma
-    assert len(list((root / "reports").glob("*.html"))) == len(builders(Project.open(root))) == 11
+    assert len(list((root / "reports").glob("*.html"))) == len(builders(Project.open(root))) == 12
     f = prisma.flow(Project.open(root))
     total = lambda c: sum(c.values())
     included = cl.with_label(data, "fulltext-screening", "include")
@@ -251,6 +254,73 @@ def test_review_with_ai_as_second_reviewer(root, capsys):
     out = capsys.readouterr().out
     assert "next: nothing to do" in out
     assert "R4 stages.abstract.calibration.round_size = 8 (default 25)" in out  # smaller than JBI's 25
+
+
+FORM = """| Field | Type | Description |
+| --- | --- | --- |
+| sample_size | number | Number of participants |
+| setting | category: biobank \\| clinic | Where the data come from |
+"""
+
+
+def fill_extraction(root: Path, sheet: Path, answer) -> Path:
+    """answer(row) -> (check, value); writes the filled copy to sheets/inbox."""
+    rows = list(csv.DictReader(sheet.open(encoding="utf-8")))
+    for r in rows:
+        r["check"], r["value"] = answer(r)
+    out = root / "sheets" / "inbox" / sheet.name
+    with out.open("w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, rows[0].keys())
+        w.writeheader()
+        w.writerows(rows)
+    return out
+
+
+def extract(root: Path, capsys) -> None:
+    """Extraction after full-text screening: form, pilot with one disagreement, AI run, every
+    record checked, one correction settled by the adjudicator."""
+    from lit_review.stages import extraction
+    st = stage_state(root, "extraction")
+    assert st.actions[0].command == "edit protocol/extraction_form.md"
+    assert cli(root, "extract", "pilot", "new") == 1  # no form yet
+    (root / "protocol" / "extraction_form.md").write_text(FORM)
+    ok(root, "form", "confirm")
+    assert stage_state(root, "extraction").actions[0].command == "litreview extract pilot new"
+    assert cli(root, "extract", "run") == 1  # no pilot yet
+
+    before = outbox(root)
+    ok(root, "extract", "pilot", "new")
+    ann, ben = new_sheets(root, before)
+    first = next(csv.DictReader(ann.open()))
+    gold_ = lambda r: ("", extraction_gold(r["paper_id"], r["field"]))
+    wrong = lambda r: ("", "7") if (r["paper_id"], r["field"]) == (first["paper_id"], "sample_size") else gold_(r)
+    ok(root, "import", str(fill_extraction(root, ann, gold_)), str(fill_extraction(root, ben, wrong)))
+    ok(root, "extract", "pilot", "run-ai")
+    assert stage_state(root, "extraction").actions[0].command == "litreview extract adjudicate"
+    before = outbox(root)
+    ok(root, "extract", "adjudicate")
+    (adj,) = new_sheets(root, before)
+    ok(root, "import", str(fill_extraction(root, adj, lambda r: ("ann", ""))))
+    p = Project.open(root)
+    r = extraction.evaluate_pilot(p, extraction.pilots(p)[-1])
+    assert r.complete and r.ai == 1.0 and r.human < 1.0
+    assert stage_state(root, "extraction").actions[0].command == "litreview extract run"
+
+    ok(root, "extract", "run")
+    before = outbox(root)
+    ok(root, "extract", "export")
+    sheets_ = new_sheets(root, before)
+    target = next(csv.DictReader(sheets_[0].open()))
+    corr = lambda r: ("wrong", "501") if r["target_id"] == target["target_id"] else ("correct", "")
+    ok(root, "import", *[str(fill_extraction(root, s, corr)) for s in sheets_])
+    before = outbox(root)
+    ok(root, "extract", "adjudicate")
+    (adj,) = new_sheets(root, before)
+    ok(root, "import", str(fill_extraction(root, adj, lambda r: ("ai", ""))))
+    st = stage_state(root, "extraction")
+    assert st.status == "done", st
+    table = list(csv.DictReader((root / "data" / "extraction" / "table.csv").open()))
+    assert len(table) == len(extraction.population(p)) and all(t["sample_size"] for t in table)
 
 
 def test_failed_gate_blocks_the_run_unless_forced(root, capsys):

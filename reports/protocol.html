@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Protocol</title><style>
+:root { --bg:#ffffff; --fg:#1f2328; --muted:#5f6670; --line:#d0d4d9; --soft:#f4f5f7; --accent:#2f5d9e;
+        --ok:#1f7a3f; --bad:#b3261e; --warn:#8a5a00; --box:#ffffff; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg:#16181c; --fg:#e6e8eb; --muted:#9aa1ab; --line:#3a3f47; --soft:#1f2227;
+        --accent:#8fb4ee; --ok:#6cc58a; --bad:#f08a80; --warn:#e0b45c; --box:#1c1f24; }
+}
+:root[data-theme="dark"] { --bg:#16181c; --fg:#e6e8eb; --muted:#9aa1ab; --line:#3a3f47; --soft:#1f2227;
+        --accent:#8fb4ee; --ok:#6cc58a; --bad:#f08a80; --warn:#e0b45c; --box:#1c1f24; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 980px; margin: 0 auto; padding: 24px 16px 64px; }
+header.top { border-bottom:1px solid var(--line); padding-bottom:12px; margin-bottom:20px; }
+header.top .project { color:var(--muted); font-size:13px; }
+nav { font-size:13px; margin-top:8px; display:flex; flex-wrap:wrap; gap:4px 14px; }
+nav a { color:var(--accent); text-decoration:none; } nav a:hover { text-decoration:underline; }
+nav a.here { color:var(--fg); font-weight:600; }
+h1 { font-size:24px; margin:4px 0 0; } h2 { font-size:18px; margin:28px 0 8px; } h3 { font-size:15px; margin:18px 0 6px; }
+p.note, .muted { color:var(--muted); }
+.table-wrap { overflow-x:auto; }
+table { border-collapse:collapse; width:100%; margin:8px 0 4px; font-size:14px; }
+thead th { border-top:1.5px solid var(--fg); border-bottom:1px solid var(--fg); text-align:left; font-weight:600; padding:6px 8px; }
+tbody td { padding:5px 8px; vertical-align:top; }
+tbody tr:last-child td { border-bottom:1.5px solid var(--fg); }
+td.num, th.num { text-align:right; font-variant-numeric: tabular-nums; white-space:nowrap; }
+.ok { color:var(--ok); font-weight:600; } .bad { color:var(--bad); font-weight:600; } .warn { color:var(--warn); font-weight:600; }
+.methods { background:var(--soft); border-left:3px solid var(--accent); padding:10px 14px; margin:10px 0; }
+.kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin:12px 0; }
+.kpi { background:var(--soft); padding:10px 12px; border-radius:6px; }
+.kpi .v { font-size:22px; font-weight:600; font-variant-numeric: tabular-nums; } .kpi .l { font-size:12px; color:var(--muted); }
+pre { background:var(--soft); padding:10px 12px; overflow-x:auto; font-size:13px; white-space:pre-wrap; }
+svg { color:var(--fg); }
+svg text { fill:var(--fg); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+svg .box { fill:var(--box); stroke:var(--fg); stroke-width:1.2; }
+svg .phase { fill:var(--soft); stroke:var(--line); }
+svg .arrow { stroke:var(--fg); stroke-width:1.2; fill:none; marker-end:url(#arrowhead); }
+svg .pending { fill:var(--muted); font-style:italic; }
+footer { margin-top:40px; color:var(--muted); font-size:12px; border-top:1px solid var(--line); padding-top:8px; }
+</style></head>
+<body><main>
+<header class="top"><div class="project">ai2026 · LitReview report</div><h1>Protocol</h1><nav><a href="status.html">Status</a> <a href="prisma.html">PRISMA flow</a> <a href="protocol.html" class=here>Protocol</a> <a href="identification.html">Identification</a> <a href="abstract-calibration.html">Abstract calibration</a> <a href="abstract-validation.html">Abstract validation</a> <a href="abstract-screening.html">Abstract screening</a> <a href="retrieval.html">Retrieval</a> <a href="fulltext-calibration.html">Full-text calibration</a> <a href="fulltext-validation.html">Full-text validation</a> <a href="fulltext-screening.html">Full-text screening</a> <a href="extraction.html">Extraction</a></nav></header>
+<div class="kpis"><div class="kpi"><div class="v">v1</div><div class="l">current version</div></div><div class="kpi"><div class="v">2026-11-22</div><div class="l">locked</div></div><div class="kpi"><div class="v">not registered</div><div class="l">registration</div></div></div><h2>Versions</h2><div class="table-wrap"><table><thead><tr><th>Version</th><th>Locked</th><th>Reason</th><th>Criteria (sha256)</th><th>Task versions</th></tr></thead><tbody><tr><td>v1</td><td>2026-11-22</td><td>initial version</td><td>143c3436f8</td><td>abstract-screening 83c62b8f4642, fulltext-screening ec0c8302faf2</td></tr></tbody></table></div><h2>Eligibility criteria (v1)</h2><pre>## Question
+What evaluation approaches are used to assess agentic AI systems applied in healthcare, clinical, and biomedical settings published from 2023 onward?
+## Inclusion
+1. AGENTIC AI SYSTEM. The paper studies an AI system whose core property is dynamic decision-making by a foundation model. Typical expressions (any one, when driven by the model rather than fixed orchestration, satisfies this): autonomous multi-step reasoning / planning / task decomposition; model-driven tool use or function calling where the model chooses when and which tool to call; memory used across turns or sessions to inform later decisions; multi-agent interaction where agents negotiate or delegate dynamically; autonomous trajectory or action loop beyond a single LLM call. A fixed pipeline that calls multiple LLM steps, tools, or databases in a predetermined order does NOT qualify, even if labeled &quot;agents&quot;. Single-pass prompt→response systems also do NOT qualify.
+2. HEALTHCARE / CLINICAL / BIOMEDICAL APPLICATION. The work is applied to health, medical, clinical, biomedical, public health, nursing, hospital operations, drug discovery, or similar. Pure general-domain NLP work does not qualify even if it incidentally mentions health.
+3. EVALUATION REPORTED. The paper reports at least one explicit evaluation method or metric — quantitative, qualitative, expert review, automated judge, benchmark, or evaluation framework proposal. It can be empirical or a benchmark or an evaluation framework proposal.
+4. PUBLICATION DATE 2023 OR LATER. If only the abstract is given without a year, do not exclude on this basis alone — note the uncertainty.
+## Exclusion
+1. NO DYNAMIC DECISION-MAKING. The paper evaluates either (a) a plain LLM / chatbot / foundation-model prompt with no agentic behavior, or (b) a fixed pipeline in which the LLM is invoked at predetermined steps but does not autonomously decide control flow, tool selection, or replanning at runtime — even when components are labeled &quot;agents&quot;. Examples: &quot;GPT-4 vs clinician on USMLE&quot;, &quot;ChatGPT answers patient questions&quot; without tools or workflow (case a); a deterministic text → intermediate-representation → SQL pipeline marketed as &quot;LLM agents&quot; (case b).
+2. NO EVALUATION. Position papers, perspectives, narrative reviews without extracted metrics, demos without measurement, or pure architecture descriptions with no results.
+3. EDITORIAL / COMMENTARY / OPINION / NEWS / LETTER / ERRATUM.
+4. NOT HEALTHCARE. Agentic AI applied outside a health/clinical/biomedical context (e.g., finance, robotics in manufacturing, general coding agents with no medical use case).
+5. CLASSICAL MULTI-AGENT / RL &quot;AGENT&quot; PRE-LLM. Papers using &quot;agent&quot; in the reinforcement-learning or classical multi-agent-systems sense without LLM-based / foundation-model-based agentic AI.
+6. NON-RESEARCH ARTIFACT. Conference abstracts with no methodology, posters, book chapters that are not empirical, retracted papers.
+7. WRONG PUBLICATION TYPE. Protocol-only papers (study design with no results) MAY be included if they describe an evaluation framework — flag as low confidence rather than excluding outright.
+8. SECONDARY EVIDENCE. Systematic reviews, scoping reviews, narrative reviews, meta-analyses.
+## Full-text exclusion
+1. AGENTIC-CLAIM CONTRADICTION. Abstract claimed agentic behavior but methods/architecture fail the I1 decision test — i.e., none of (tool/agent selection, adaptive content generation, self-directed revision) is supported in the methods. *Do not trigger FT1 solely because the orchestration template, turn order, or tool registry is fixed — see the &quot;NOT sufficient reasons to exclude&quot; list under I1.*
+2. EVALUATION-CLAIM CONTRADICTION. Abstract claimed evaluation but the body contains no executed measurement — only proposed metrics or a single anecdotal example.
+3. DOMAIN-CLAIM CONTRADICTION. Abstract framed the work as healthcare/clinical but the actual experiments are general-domain, with health appearing only as one task among many or as a future-work mention.
+4. SAMPLE / DATASET INCONSISTENCY. Methods report a sample size, dataset, or cohort meaningfully different from the abstract claim in a way that changes inclusion eligibility.
+5. RETRACTION / CORRECTION. Article has been retracted or a correction materially changes the conclusions.
+6. PROTOCOL ONLY (cross-check with E7). Paper pre-registers an evaluation but contains no executed results, no worked example, and no pilot data — even if the abstract was suggestive.
+</pre><h2>For the Methods section</h2><div class="methods">The protocol and eligibility criteria were fixed before screening (version 1, 2026-11-22); it was not registered.</div><p class="note">Generated from the data; check it before use.</p>
+<footer>Generated 2026-11-22 01:54 UTC by <code>litreview report</code> from the project data; regenerate after any change.</footer>
+</main></body></html>

@@ -5,16 +5,21 @@ the JBI Manual ask: a locked protocol, searches in rounds, calibration of two hu
 validation of the AI against them, screening with a human policy, adjudication, and the
 counts and deviations to report. Built on [LitKit](https://github.com/IU-Ultraman/LitKit).
 
+**Authors:** Zhaohui Wang (zw91@iu.edu), Yu Huang (yh60@iu.edu)
+
+**How to run a review with it, step by step: [docs/GUIDE.md](docs/GUIDE.md).**
+
 中文版：[README.zh.md](README.zh.md). Design and the reasons behind each rule:
 [docs/WORKFLOW.md](docs/WORKFLOW.md). Python functions: [docs/API.md](docs/API.md).
 
-**State (2026-11-20).** Built: protocol, search rounds, abstract and full-text screening
-(calibration, validation, the three human policies, adjudication), full-text retrieval, the
-`status` / `next` commands, HTML reports with the PRISMA flow diagram, and the import of the
-2026 Agentic AI review. Not yet in the command line: data extraction and appraisal. The searchers,
-RIS importer, deduplication, retrievers, parsers and LLM classifiers are still stubs in LitKit
-and `src/lit_review/impl/`; until they are written, `[implementations]` in review.toml must
-name your own (see [Implementations](#implementations)).
+**State (2026-11-21).** Built: protocol, search rounds (RIS, PubMed MEDLINE and BibTeX import,
+deduplication), abstract and full-text screening (calibration, validation, the three human
+policies, adjudication), full-text retrieval (Europe PMC open access, manual upload) and parsing
+(PDF, JATS XML, HTML), data extraction (form, pilot, AI run, checking of every record), the
+`status` / `next` commands, HTML reports with the PRISMA flow diagram, and the import of the 2026
+Agentic AI review. The LLM classifier and extractor (two models and a judge, through OpenRouter)
+are tested with scripted replies only; they have not been run against a real model yet. Not yet:
+critical appraisal (systematic reviews) and database searches through APIs.
 
 ## Install
 
@@ -181,10 +186,37 @@ report ends with a paragraph for the Methods section, generated from the data. T
 says "Not final" and shows the waiting records in grey until every stage is done. Run it again
 after any change.
 
-### 6. Extraction and appraisal
+### 6. Data extraction (charting)
 
-Not in the command line yet. Extraction can be run from Python (`lit_review.extraction`, see
-[docs/API.md](docs/API.md)).
+```bash
+litreview form confirm                  # first time: writes a template to protocol/extraction_form.md
+# edit protocol/extraction_form.md, then:
+litreview form confirm                  # a changed form becomes a new version (pilot and records start again)
+litreview extract pilot new             # pilot (JBI): both reviewers chart the same 3 studies, blind
+litreview import sheets/inbox/extraction-pilot-1-*.csv
+litreview extract pilot run-ai          # the AI charts the same studies
+litreview extract adjudicate            # reviewer disagreements, then import the adjudicator's sheet
+litreview extract run                   # the AI charts every included study; refuses until the pilot passed
+litreview extract export                # sheets: a reviewer checks every AI record
+litreview import sheets/inbox/extraction-verification-01-*.csv
+litreview extract adjudicate            # corrections go to the adjudicator, then import that sheet
+```
+
+The form is a markdown table, one row per field:
+
+```markdown
+| Field | Type | Description |
+| --- | --- | --- |
+| study_design | category: rct \| cohort \| other | Overall design |
+| country | list | Countries where the data were collected |
+| sample_size | number | Participants analysed |
+| aim | text | The study aim, as stated |
+```
+
+Types: `text`, `number`, `boolean`, `category: a \| b`, `list` or `list: a \| b`. The pilot passes
+when both the reviewers' agreement and the AI's agreement with their consensus reach 80%
+(`stages.extraction.pilot`); a free-text field only has to agree on reported vs not reported.
+The final values are `data/extraction/table.csv`, one row per study. Appraisal is not built yet.
 
 ## Filling a sheet
 
@@ -204,6 +236,11 @@ without a decision are skipped, so a sheet can come back in parts and be importe
 latest answer per reviewer counts). Import refuses the whole sheet, naming every bad row, when a
 row is for a paper not on the sheet, the reviewer name was changed, a decision is not
 include/exclude, a criterion is unknown, or a required reason is missing.
+
+Extraction sheets have their own columns. Pilot: write the value in `value` (`NR` = not
+reported, a list as `a; b`, a boolean as yes / no). Checking: `check` = `correct`, or `wrong`
+and the right value in `value`. Adjudication: `check` = the name of the reviewer (or `ai`) who
+is right, or `value` and the right value.
 
 ## Settings
 
@@ -234,27 +271,36 @@ round counts as passing the κ threshold and is reported as "κ undefined (100% 
 
 ## Implementations
 
-`[implementations]` in review.toml names a Python function (`module:function`) for each part
-the AI or a data source does. Each function gets the settings and returns the object:
+The built-in implementations are the defaults (`[implementations]` in
+[`defaults.toml`](src/lit_review/defaults.toml), code in `src/lit_review/impl/`):
+
+| Part | Built in |
+| --- | --- |
+| `search_importer` | RIS (Embase, Web of Science, IEEE, ACM, arXiv exports), PubMed MEDLINE (.txt / .nbib), BibTeX |
+| `dedup` | same id, PMID, or DOI with a similar title, or the same normalised title |
+| `retrievers` | Europe PMC open-access JATS (PMCID, looked up from the PMID or DOI) |
+| `parsers` | PDF (text per page, no layout), JATS XML, HTML |
+| `classifier` | reviewer A and B, one reconsideration, a judge; not confident = `unsure` |
+| `extractor` | extractor A and B per field, a judge on disagreement |
+
+The classifier and extractor call OpenRouter: set `OPENROUTER_API_KEY` and, to change models,
+`[llm.models]` in review.toml (names from LitKit's model registry). To use your own part, name a
+Python function (`module:function`) that gets the settings and returns the object:
 
 ```toml
 [implementations]
 classifier = "my_review.impl:classifier"            # a LitKit Classifier
-search_importer = "my_review.impl:ris_importer"     # a LitKit SearchImporter (search add)
-dedup = "my_review.impl:dedup"                      # list[Paper] -> DedupResult
-retrievers = "my_review.impl:retrievers"            # list of LitKit Retrievers
-parsers = "my_review.impl:parsers"                  # list of LitKit Parsers
 ```
 
-A command that needs one that is not set says so. The validation gate is tied to the
-classifier: change the classifier and `screen run` refuses until it is validated again.
+The validation gate is tied to the classifier and its models: change either and `screen run`
+refuses until it is validated again.
 
 ## Project folder
 
 ```
 my-review/
 ├── review.toml          settings that differ from the defaults
-├── protocol/            protocol.md, criteria.md
+├── protocol/            protocol.md, criteria.md, extraction_form.md
 ├── sheets/outbox/       sheets for the reviewers;  sheets/inbox/ for the returned ones
 ├── data/                everything the pipeline stores (JSONL); do not edit by hand
 ├── reports/             HTML reports (litreview report)
@@ -268,13 +314,14 @@ uv run python scripts/import_agentic_2026.py "<2026 - Agentic AI Evaluation Revi
 uv run litreview --project ai2026 status
 ```
 
-This imports the review as it was done and shows where it stands and what deviated from the
-guidelines. What it reproduces and what not: [docs/WORKFLOW.md §9](docs/WORKFLOW.md).
+This imports the review as it was done (searches, screening, retrieval, and the extraction with
+the reviewers' checks) and shows where it stands and what deviated from the guidelines. Nothing
+is rerun: the 2026 AI outputs are imported as LitReview records. What it reproduces and what not: [docs/WORKFLOW.md §9](docs/WORKFLOW.md).
 
 ## Tests
 
 ```bash
 uv run pytest                                     # fake implementations, no network
-LITREVIEW_REGRESSION_DATA="<2026 folder>" uv run pytest tests/test_regression_2026.py
+LITREVIEW_REGRESSION_DATA="<2026 folder>" uv run pytest tests/test_regression_*.py
 uv run ruff check src tests scripts
 ```

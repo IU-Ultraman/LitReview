@@ -52,7 +52,8 @@ PAGES = [("status.html", "Status"), ("prisma.html", "PRISMA flow"), ("protocol.h
          ("identification.html", "Identification"), ("abstract-calibration.html", "Abstract calibration"),
          ("abstract-validation.html", "Abstract validation"), ("abstract-screening.html", "Abstract screening"),
          ("retrieval.html", "Retrieval"), ("fulltext-calibration.html", "Full-text calibration"),
-         ("fulltext-validation.html", "Full-text validation"), ("fulltext-screening.html", "Full-text screening")]
+         ("fulltext-validation.html", "Full-text validation"), ("fulltext-screening.html", "Full-text screening"),
+         ("extraction.html", "Extraction")]
 
 
 def esc(x) -> str:

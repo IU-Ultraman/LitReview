@@ -23,7 +23,8 @@ LitKit offers two kinds of things:
 
 LitKit holds the interfaces (data types, entry points, checks, evidence locating, review and
 evaluation functions) and the implementations every pipeline needs in the same form, in
-`litkit.preparation`, each in the file of its step (stubs for now): `search` (PubMed, Europe PMC
+`litkit.preparation`, each in the file of its step (stubs in LitKit; this pipeline's working
+versions are in `impl/` until they move to LitKit): `search` (PubMed, Europe PMC
 and arXiv searchers, RIS importer, `deduplicate`), `retrieval` (Europe PMC open access) and
 `parsing` (JATS, PDF).
 They depend only on a data source or file format, not on a review. This pipeline's `impl/` holds
@@ -42,7 +43,7 @@ src/lit_review/
 ├── review.py          reviewer sheets (CSV) and stored judgments, used by modules 2 and 3
 ├── report.py          counts per step and task (PRISMA numbers for a screening review)
 ├── store.py           JSONL storage
-└── impl/              this pipeline's own implementations (stubs: NotImplementedError)
+└── impl/              built-in implementations: search import + dedup, retrieval, parsing, LLM classifiers and extractor
     ├── classifiers.py LLMClassifier(client), DualReviewerClassifier(client) (Classifier)
     └── extractors.py  LLMFormDesigner(client) (FormDesigner); LLMFormExtractor(client) (FormExtractor)
 ```

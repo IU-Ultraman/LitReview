@@ -158,14 +158,19 @@ criterion, from the AI or from the person. Final decisions use LitKit
 
 ### 4.5 Extraction (charting)
 
-1. `form draft` (AI), people edit the form, `form confirm` locks it. Changing a confirmed form
-   makes the pilot and all records stale.
-2. **Pilot (R11)**: the two reviewers and the AI extract the same `size` papers. Per required
-   field: agreement between the reviewers and between the AI and their consensus. Fields under
-   `field_agreement_threshold` are listed; the form or the extraction instructions are revised
-   and the pilot runs again, up to `max_rounds`.
-3. **Run (R12)**: the AI extracts every included study; a person verifies every record (or a
-   sample, a reported deviation). Corrections the AI output disputes go to the adjudicator.
+1. The form is a markdown table in `protocol/extraction_form.md`; `form confirm` locks it.
+   Changing a confirmed form makes a new version: the pilot and all records start again.
+2. **Pilot (R11)**: the two reviewers chart the same `size` papers blind, and the AI charts them
+   too (`extract pilot new`, `extract pilot run-ai`); reviewer disagreements go to the
+   adjudicator. The pilot passes when both the reviewers' agreement and the AI's agreement with
+   their consensus reach `field_agreement_threshold`; agreement per field is in the report and
+   fields below it are listed. A free-text field only has to agree on reported vs not reported
+   (its wording is checked in step 3). After a failed round, clarify the field descriptions and
+   run another, up to `max_rounds`; then the form must be revised.
+3. **Run (R12)**: the AI charts every included study (`extract run`); a reviewer checks every
+   AI record (`extract export`), or a sample (a reported deviation). With
+   `adjudicate_corrections` (default) every correction goes to the adjudicator. The final values
+   are `data/extraction/table.csv`.
 
 ### 4.6 Appraisal
 
@@ -201,7 +206,10 @@ litreview screen run|export <stage> [--force]
 litreview adjudicate <stage>               every unresolved disagreement of the stage, one sheet
 litreview import <sheet>...                any returned sheet; the sheet says what it is for
 litreview fulltext retrieve | parse | upload <paper> <file> | unavailable <paper> --reason <code> [--note]
-# to come: form draft|confirm, extract pilot|run|export, appraise ..., report [<stage>|prisma|status|all]
+litreview form confirm                     protocol/extraction_form.md; a changed form is a new version
+litreview extract pilot new|run-ai | run [--force] | export | adjudicate
+litreview report [<name>...]
+# to come: appraise ...
 ```
 
 `--force` runs a step whose gate has not passed; it is logged and shown as a deviation. The
@@ -288,6 +296,20 @@ checks FT1–FT6 of the full-text prompt v2 as a `## Full-text exclusion` sectio
 | Full-text final per paper | — | 2 papers differ | V6 validation papers where the one reviewer disagreed with the AI: 2026 kept the AI decision; the pipeline uses the human label. |
 | Full-text screened | 833 | 793 in the stage | 38 papers excluded by the V5 abstract screen were screened at full text anyway (9 included); they are not counted, and are listed as a deviation (R14). |
 
+**Extraction.** The import turns `_extract/schema.py` into `protocol/extraction_form.md` (94
+fields; enum, bool and rob become categories, multi a list), each field of each of the 302
+papers in `_raw_results.json` into an AI record (extractor A, B and the judge as components), and
+the files in `Human Validated/` into the reviewers' checks. Qinglin, Hao and Zhaohui returned
+whole rows (60, 60 and 58 papers): every field of those papers counts as checked, a changed value
+as a correction. Xuguang and Yuhang returned lists of errors: only the listed extraction errors
+and normalisations are imported, as corrections; the other records of their papers stay
+unchecked. Result: 16,944 checks, 305 corrections (most in evaluation_paradigm 21%,
+dataset_size_total 18%, clinical_domain 18%, task_type 17%). "Human Confirmed.xlsx" is
+identical to "Original.xlsx": the corrections were never applied to the summary; here they are.
+291 of the 302 papers are final includes in the pipeline (the other 11 came in through the
+missing round-2 sheets); 208 includes have no extraction yet. There was no pilot of the form
+(R11, a deviation), and corrections were not confirmed by a second person.
+
 **Deviations** `litreview status` lists for the imported review (each needs fixing or a
 justification in the manuscript): abstract calibration passed on the pooled κ while round 2 was
 0.77 (R4); calibration disagreements never resolved (R5); validation labelled by one reviewer per
@@ -310,13 +332,18 @@ Each step ends with passing tests.
    (0.89, 0.77, pooled 0.86 with 0.66–1.00); the full run refuses without a passed gate.
 4. **Done.** `core/policy.py` and the full run with the three policies and adjudication.
 5. **Done.** `stages/identification.py` with rounds; `stages/retrieval.py` with reasons.
-6. `stages/extraction.py` (pilot, run, verification) and `stages/appraisal.py`.
-7. **Done.** Reports and the PRISMA diagram (`litreview report`, `src/lit_review/reports/`);
-   extraction and appraisal reports come with those stages.
-8. **Done.** Importer and regression test (§9). README and DESIGN.md still to update.
+6. **Done.** `stages/extraction.py` (form, pilot, run, verification, adjudication) and
+   `extraction.html`. To do: `stages/appraisal.py`.
+7. **Done.** Reports and the PRISMA diagram (`litreview report`, `src/lit_review/reports/`).
+8. **Done.** Importer and regression tests (§9), including the extraction.
+9. **Done.** Built-in implementations (`src/lit_review/impl/`): RIS / MEDLINE / BibTeX import and
+   dedup (checked on the 2026 exports: every file count matches; 1,975 unique vs 1,977, the
+   two differences are preprints renamed under the same DOI), Europe PMC retrieval, PDF / JATS /
+   HTML parsers (25 of 25 sampled 2026 PDFs parse), the dual-model classifier and extractor with
+   a judge (tested with scripted LLM replies; not yet run on a real model).
 
-Not in this plan: real searchers, classifiers and extractors (still stubs). The workflow is
-built and tested with fakes.
+Not done: database searches through APIs, appraisal, a real-model run of the classifier and
+extractor.
 
 ## 11. Sources
 

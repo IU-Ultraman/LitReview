@@ -12,7 +12,7 @@ from lit_review.core import sheets
 from lit_review.core.agreement import kappa_text
 from lit_review.core.config import implementation
 from lit_review.core.project import Project, audit, init
-from lit_review.stages import identification, protocol, retrieval
+from lit_review.stages import extraction, identification, protocol, retrieval
 from lit_review.stages.screening import ScreeningStage
 from lit_review.workflow import render, status
 
@@ -96,7 +96,10 @@ def cmd_adjudicate(a, p):
 def cmd_import(a, p):
     for f in a.files:
         record, rows = sheets.read(p, Path(f))
-        n = ScreeningStage(record.stage).import_rows(p, record, rows)
+        if record.stage == "extraction":
+            n = extraction.import_rows(p, record, rows)
+        else:
+            n = ScreeningStage(record.stage).import_rows(p, record, rows)
         print(f"{record.sheet}: {n} judgments from {record.reviewer}")
 
 
@@ -119,6 +122,31 @@ def cmd_fulltext(a, p):
         print(f"{a.paper}: not retrieved ({a.reason})")
     else:
         print(f"{retrieval.parse(p, implementation(p.config, 'parsers'), run_id=rid):,} documents parsed")
+
+
+def cmd_form(_, p):
+    f = extraction.confirm(p)
+    print(f"extraction form v{f.version} confirmed: {len(f.fields)} fields")
+
+
+def cmd_extract(a, p):
+    if a.action == "pilot":
+        if a.what is None:
+            raise ValueError("extract pilot new | run-ai")
+        if a.what == "new":
+            print("pilot sheets:\n" + _paths(extraction.new_pilot(p), p))
+            return
+        res = extraction.run_ai(p, implementation(p.config, "extractor"), run_id=_run_id("extract-pilot"), pilot=True)
+    elif a.action == "run":
+        res = extraction.run_ai(p, implementation(p.config, "extractor"), run_id=_run_id("extract"), force=a.force)
+    elif a.action == "export":
+        print("verification sheets:\n" + _paths(extraction.export(p), p))
+        return
+    else:
+        path = extraction.adjudicate(p)
+        print(f"adjudication sheet: {p.rel(path)}" if path else "nothing to adjudicate")
+        return
+    print(f"{len(res.outputs):,} records, {len(res.failures):,} failures (see data/failures.jsonl)")
 
 
 def cmd_report(a, p):
@@ -177,6 +205,16 @@ def parser() -> argparse.ArgumentParser:
     s = sub.add_parser("import", help="read filled sheets back")
     s.add_argument("files", nargs="+")
     s.set_defaults(func=cmd_import)
+
+    s = sub.add_parser("form", help="confirm protocol/extraction_form.md (a changed form is a new version)")
+    s.add_argument("action", choices=["confirm"])
+    s.set_defaults(func=cmd_form)
+
+    s = sub.add_parser("extract", help="pilot of the form, AI run, verification sheets, adjudication")
+    s.add_argument("action", choices=["pilot", "run", "export", "adjudicate"])
+    s.add_argument("what", nargs="?", choices=["new", "run-ai"], help="pilot: new (draw a round) or run-ai")
+    s.add_argument("--force", action="store_true", help="run without a passed pilot (reported as a deviation)")
+    s.set_defaults(func=cmd_extract)
 
     s = sub.add_parser("report", help="write the HTML reports and the PRISMA diagram to reports/")
     s.add_argument("which", nargs="*", help="e.g. prisma status abstract-calibration (default: all)")

@@ -146,3 +146,29 @@ def test_prisma_flow(project):
         (909, 116, 793, 203, 91, 499)
     assert (dict(f.screened), dict(f.included)) == ({1: 1266, 2: 711}, {1: 320, 2: 179})
     assert f.outside == 40 and not f.final
+
+
+def test_extraction(project):
+    """The 2026 extraction: form_v1 (94 fields), the AI records of 302 papers, the reviewers'
+    checks. 291 of the 302 are final includes here; the other 11 were included through the
+    V8 round-2 sheets that are missing (91 papers still wait)."""
+    from collections import Counter
+
+    from lit_review.stages import extraction as ex
+    f = ex.form(project)
+    assert (f.version, len(f.fields)) == (1, 94)
+    ai, pop = ex.ai_records(project), set(ex.population(project))
+    papers = {p for p, _ in ai}
+    assert (len(ai), len(papers), len(papers & pop), len(pop - papers)) == (28388, 302, 291, 208)
+    acts = Counter((h.reviewer, h.action) for h in ex.judgments(project))
+    assert {r: acts[(r, "correct")] for r in ("Qinglin", "Xuguang", "Yuhang", "Hao", "Zhaohui")} == \
+        {"Qinglin": 51, "Xuguang": 42, "Yuhang": 116, "Hao": 39, "Zhaohui": 57}
+    assert sum(acts.values()) == 16944
+    fs = Counter((x.result, x.basis) for x in ex.finals(project))
+    assert fs == {("accepted", "reviewer_consensus"): 16080, ("corrected", "reviewer_consensus"): 292}
+    st = ex.ExtractionStage().state(project)
+    assert st.message == "208 included studies without AI records"
+    assert [d.requirement for d in ex.ExtractionStage().deviations(project)] == ["R11"]  # no pilot
+    from lit_review.reports.pages import extraction_page
+    _, _, body = extraction_page(project)
+    assert "The form was not piloted" in body

@@ -2,9 +2,13 @@
 
 一个按 PRISMA 2020、PRISMA-ScR 和 JBI Manual 的要求做范围综述或系统综述的命令行工具：方案锁定、分轮检索、两位人工审稿人校准、AI 对人工的验证、按人工策略筛选、分歧裁决，以及需要报告的计数和偏离。建在 [LitKit](https://github.com/IU-Ultraman/LitKit) 之上。
 
+**作者：** Zhaohui Wang (zw91@iu.edu)、Yu Huang (yh60@iu.edu)
+
+**按步骤用它做一个综述：[docs/GUIDE.zh.md](docs/GUIDE.zh.md)。**
+
 English: [README.md](README.md)。设计和每条规则的依据：[docs/WORKFLOW.zh.md](docs/WORKFLOW.zh.md)。Python 函数说明：[docs/API.md](docs/API.md)。
 
-**现状（2026-11-20）。** 已完成：方案、分轮检索、摘要和全文筛选（校准、验证、三种人工策略、裁决）、全文获取、`status` / `next` 命令、HTML 报告和 PRISMA 流程图，以及 2026 Agentic AI 综述的导入。命令行里还没有：数据提取和质量评价。检索器、RIS 导入、去重、全文获取、解析器和 LLM 分类器在 LitKit 和 `src/lit_review/impl/` 里还是 stub；在它们写好之前，review.toml 的 `[implementations]` 需要指向你自己的实现（见[实现](#实现)）。
+**现状（2026-11-21）。** 已完成：方案、分轮检索（RIS、PubMed MEDLINE、BibTeX 导入和去重）、摘要和全文筛选（校准、验证、三种人工策略、裁决）、全文获取（Europe PMC 开放获取、手动上传）和解析（PDF、JATS XML、HTML）、数据提取（表单、试提取、AI 提取、逐条人工核对）、`status` / `next` 命令、HTML 报告和 PRISMA 流程图，以及 2026 Agentic AI 综述的导入。LLM 分类器和提取器（两个模型加一个裁判，通过 OpenRouter）只用模拟回复测试过，还没有接真实模型跑过。还没有：质量评价（系统综述需要）和通过 API 检索数据库。
 
 ## 安装
 
@@ -149,9 +153,34 @@ litreview report                 # 所有报告写到 reports/；也可以只生
 
 每份报告是一个独立的 HTML 文件（用浏览器打开，可以直接发给合作者）：`status.html`、`prisma.html`（PRISMA 2020 / PRISMA-ScR 流程图，按检索轮次拆分）、`protocol.html`、`identification.html`、`retrieval.html`，以及每个筛选阶段的 `<stage>-calibration.html`、`<stage>-validation.html`、`<stage>-screening.html`。每份阶段报告最后有一段由数据生成、可以改写进论文 Methods 的文字。在所有阶段完成之前，流程图会标明"Not final"，并用灰色显示还在等待的记录。数据有任何变化后重新生成即可。
 
-### 6. 数据提取和质量评价
+### 6. 数据提取
 
-命令行里还没有。数据提取可以用 Python 调用（`lit_review.extraction`，见 [docs/API.md](docs/API.md)）。
+```bash
+litreview form confirm                  # 第一次：在 protocol/extraction_form.md 写一个模板
+# 编辑 protocol/extraction_form.md，然后：
+litreview form confirm                  # 表单改了就是新版本（试提取和 AI 记录重新来）
+litreview extract pilot new             # 试提取（JBI）：两位审稿人盲提同样 3 篇
+litreview import sheets/inbox/extraction-pilot-1-*.csv
+litreview extract pilot run-ai          # AI 提取同样几篇
+litreview extract adjudicate            # 两人不一致的地方，然后导入裁决人的表
+litreview extract run                   # AI 提取所有纳入研究；试提取没通过会拒绝
+litreview extract export                # 核对表：每条 AI 记录由一位审稿人核对
+litreview import sheets/inbox/extraction-verification-01-*.csv
+litreview extract adjudicate            # 改动交给裁决人确认，然后导入那张表
+```
+
+表单是一个 markdown 表格，每个字段一行：
+
+```markdown
+| Field | Type | Description |
+| --- | --- | --- |
+| study_design | category: rct \| cohort \| other | 研究设计 |
+| country | list | 数据来源国家 |
+| sample_size | number | 分析的人数 |
+| aim | text | 作者写的研究目的 |
+```
+
+类型：`text`、`number`、`boolean`、`category: a \| b`、`list` 或 `list: a \| b`。两位审稿人之间的一致率和 AI 与两人共识的一致率都达到 80% 时试提取通过（`stages.extraction.pilot`）；自由文本字段只比较"有没有报告"。最终结果在 `data/extraction/table.csv`，每篇研究一行。质量评价还没做。
 
 ## 填表
 
@@ -165,6 +194,8 @@ litreview report                 # 所有报告写到 reports/；也可以只生
 | `notes` | 需要留下的说明，例如依据在文中的位置 |
 
 `text` 是摘要，或者全文文件的路径。`shown` 是 AI 的决定；盲审表（校准、验证，以及默认策略下的筛选）里这一列是空的。没填 decision 的行会跳过，所以一张表可以分几次返回、多次导入（每位审稿人以最后一次为准）。如果有行的论文不在这张表上、审稿人名字被改了、decision 不是 include/exclude、标准编号不存在，或者缺少必须的理由，整张表都不会导入，并列出每一个有问题的行。
+
+提取用的表有自己的列。试提取：在 `value` 填值（`NR` 表示未报告，列表写成 `a; b`，是非题写 yes / no）。核对：`check` 填 `correct`，或者填 `wrong` 并在 `value` 写正确的值。裁决：`check` 填对的那位审稿人的名字（或 `ai`），或者填 `value` 并写正确的值。
 
 ## 设置
 
@@ -193,25 +224,32 @@ litreview report                 # 所有报告写到 reports/；也可以只生
 
 ## 实现
 
-review.toml 的 `[implementations]` 为每个由 AI 或数据源完成的部分指定一个 Python 函数（`module:function`）。函数接收设置，返回对应的对象：
+默认用内置实现（[`defaults.toml`](src/lit_review/defaults.toml) 的 `[implementations]`，代码在 `src/lit_review/impl/`）：
+
+| 部分 | 内置实现 |
+| --- | --- |
+| `search_importer` | RIS（Embase、Web of Science、IEEE、ACM、arXiv 导出）、PubMed MEDLINE（.txt / .nbib）、BibTeX |
+| `dedup` | 相同 id、PMID，或 DOI 相同且标题相近，或规范化后标题相同 |
+| `retrievers` | Europe PMC 开放获取 JATS（PMCID，没有时用 PMID 或 DOI 查） |
+| `parsers` | PDF（按页取文本，不做版面分析）、JATS XML、HTML |
+| `classifier` | 审稿模型 A 和 B，一次复议，再交给裁判；不确定时判 `unsure` |
+| `extractor` | 每个字段由提取模型 A 和 B 提取，不一致时交给裁判 |
+
+分类器和提取器调用 OpenRouter：设置环境变量 `OPENROUTER_API_KEY`；要换模型，在 review.toml 的 `[llm.models]` 里改（名字来自 LitKit 的模型注册表）。要用自己的实现，就写一个 Python 函数（`module:function`），接收设置、返回对应的对象：
 
 ```toml
 [implementations]
 classifier = "my_review.impl:classifier"            # LitKit Classifier
-search_importer = "my_review.impl:ris_importer"     # LitKit SearchImporter（search add 用）
-dedup = "my_review.impl:dedup"                      # list[Paper] -> DedupResult
-retrievers = "my_review.impl:retrievers"            # LitKit Retriever 列表
-parsers = "my_review.impl:parsers"                  # LitKit Parser 列表
 ```
 
-命令需要的实现没配时会直接提示。验证门控和分类器绑定：换了分类器，在重新验证之前 `screen run` 会拒绝执行。
+验证门控和分类器及其模型绑定：换了任何一个，在重新验证之前 `screen run` 会拒绝执行。
 
 ## 项目目录
 
 ```
 my-review/
 ├── review.toml          和默认值不同的设置
-├── protocol/            protocol.md、criteria.md
+├── protocol/            protocol.md、criteria.md、extraction_form.md
 ├── sheets/outbox/       发给审稿人的表；sheets/inbox/ 放返回的表
 ├── data/                pipeline 存的所有数据（JSONL）；不要手工修改
 ├── reports/             HTML 报告（litreview report）
@@ -225,12 +263,12 @@ uv run python scripts/import_agentic_2026.py "<2026 - Agentic AI Evaluation Revi
 uv run litreview --project ai2026 status
 ```
 
-按当时的实际做法导入整个综述，显示它现在到了哪一步、哪些地方偏离了规范。哪些数字能重现、哪些不能：[docs/WORKFLOW.zh.md §9](docs/WORKFLOW.zh.md)。
+按当时的实际做法导入整个综述（检索、筛选、全文获取，以及数据提取和审稿人的核对），显示它现在到了哪一步、哪些地方偏离了规范。不会重新跑模型：2026 年的 AI 结果直接转换成 LitReview 的记录导入。哪些数字能重现、哪些不能：[docs/WORKFLOW.zh.md §9](docs/WORKFLOW.zh.md)。
 
 ## 测试
 
 ```bash
 uv run pytest                                     # 假实现，不联网
-LITREVIEW_REGRESSION_DATA="<2026 文件夹>" uv run pytest tests/test_regression_2026.py
+LITREVIEW_REGRESSION_DATA="<2026 文件夹>" uv run pytest tests/test_regression_*.py
 uv run ruff check src tests scripts
 ```
