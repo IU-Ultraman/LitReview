@@ -25,10 +25,24 @@ source .venv/bin/activate          # 之后 litreview 命令在任何目录都�
 AI 筛选和提取通过 OpenRouter 调用模型。把 key 放在环境变量或项目目录（或它的上级目录）里的 `.env` 文件里，**不要提交到 git**：
 
 ```bash
-echo 'OPENROUTER_API_KEY=sk-or-...' > ~/Dropbox/reviews/.env
+cp .env.example ~/Dropbox/reviews/.env    # 再填上 key
 ```
 
-模型调用记录写到运行命令时所在目录的 `runs/llm_calls.jsonl`（含费用）。还没有花费上限，第一次用真实模型时先在验证集（约 100 篇）上跑，看一下花了多少再全量跑。
+模型调用记录写到项目文件夹里的 `runs/llm_calls.jsonl`（含费用；设了 `LITKIT_LLM_LOG` 就写到它指定的文件）。还没有花费上限，第一次用真实模型时先在验证集（约 100 篇）上跑，看一下花了多少再全量跑。
+
+**选模型**：在 `review.toml` 里写，只写要改的：
+
+```toml
+[llm]
+strategy = "dual"      # dual：A、B 两个模型，不一致或没把握时由 judge 决定（默认）
+                       # single：只用一个模型（reviewer_a / extractor_a），省钱；
+                       #         它回答 unsure 或 confidence 为 low 的交给人
+[llm.models]
+"screening.reviewer_a" = "claude_haiku_4_5"
+"screening.reviewer_b" = "gpt_5_mini"
+```
+
+模型名来自 LitKit 的模型注册表。换策略或换模型后要重新 `validate run-ai`。
 
 ## 2. 全流程一览
 
@@ -55,9 +69,9 @@ litreview status      # 每个阶段到哪了、在等谁、有哪些偏离、�
 ### 3.1 建项目，锁定方案
 
 ```bash
-cd ~/Dropbox/reviews
-litreview init agentic-ai-2027
-cd agentic-ai-2027
+litreview init agentic-ai-2027                    # 建在 LitReview 目录的 reviews/agentic-ai-2027
+# 或放在别处：litreview init ~/Dropbox/reviews/agentic-ai-2027
+cd reviews/agentic-ai-2027                        # 或者：litreview --project agentic-ai-2027 <命令>
 ```
 
 编辑三个文件：
@@ -188,7 +202,10 @@ litreview extract adjudicate              # 审稿人改过的地方交给裁决
 
 ```bash
 litreview report
+litreview export      # 每一步的结果导出为 results/ 下的 CSV，可作补充材料
 ```
+
+`results/` 按步骤分成编号文件夹（00-protocol、01-identification、02-deduplication、03-abstract-screening、04-fulltext-retrieval、05-fulltext-screening、06-extraction、07-prisma、08-reports、09-audit），`results/README.md` 列出每个文件和 PRISMA 各项数字。
 
 打开 `reports/status.html`，从导航能看到全部报告：
 

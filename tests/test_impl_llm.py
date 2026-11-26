@@ -1,4 +1,6 @@
 """The LLM classifiers and extractor in impl/, with a scripted LLMClient: no network."""
+import os
+
 import pytest
 from litkit.classification import check, check_evidence, classify
 from litkit.extraction import extract
@@ -21,7 +23,7 @@ from lit_review.core.config import defaults
 from lit_review.core.project import Project
 from lit_review.impl import classifiers, extractors
 from lit_review.impl.classifiers import DualReviewerClassifier, LLMClassifier
-from lit_review.impl.extractors import DualExtractor
+from lit_review.impl.extractors import DualExtractor, SingleExtractor
 from lit_review.stages.screening import ScreeningStage
 
 NS = "lit-review"
@@ -246,9 +248,9 @@ def judge(value="", quote="", confidence="high"):
 SIZE_Q, DESIGN_Q = "We enrolled 1,200 adults in a cohort", "The cohort ran for ten years"
 
 
-def run_extractor(llm):
+def run_extractor(llm, cls=DualExtractor):
     with run_context("r1"):
-        records = DualExtractor(llm).extract(DOC, FORM, None)
+        records = cls(llm).extract(DOC, FORM, None)
     return {r.field: r for r in records}
 
 
@@ -296,6 +298,21 @@ def test_extractor_type_errors_and_unlocated_quotes_need_a_person():
     assert (design.status, design.confidence) == ("not_reported", 0.5)
 
 
+def test_single_extractor_low_confidence_or_unlocated_needs_a_person():
+    a = {"answers": [ans("sample_size", "1,200", SIZE_Q), ans("design", "cohort", DESIGN_Q, "low"),
+                     ans("funding", "NIH", "not in the paper")]}
+    llm = FakeLLM({"extraction.extractor_a": [a]})
+    rs = run_extractor(llm, SingleExtractor)
+    assert llm.ops() == ["extraction.extractor_a"]
+    assert (rs["sample_size"].value, rs["sample_size"].confidence, len(rs["sample_size"].components)) == (1200.0, 0.9, 1)
+    assert rs["sample_size"].extensions[NS]["agreement"] == "single"
+    assert (rs["design"].value, rs["design"].confidence) == ("cohort", 0.5)
+    assert (rs["funding"].status, rs["funding"].confidence) == ("not_reported", 0.5)
+    assert rs["funding"].record_id == f"{DOC.document_id}:funding"
+    res = extract([DOC], FORM, SingleExtractor(FakeLLM({"extraction.extractor_a": [a]})), run_id="r4")
+    assert res.failures == [] and len(res.outputs) == 3
+
+
 def test_extract_entry_point_accepts_the_records():
     a = {"answers": [ans("sample_size", "1200", SIZE_Q), ans("design", "RCT", DESIGN_Q), ans("funding")]}
     b = {"answers": [ans("sample_size", "1200", SIZE_Q), ans("design", "cohort", DESIGN_Q), ans("funding")]}
@@ -316,5 +333,20 @@ def test_factories_build_from_the_defaults():
     assert clf.signature == ("dual-reviewer+judge screening-v1 screening.reviewer_a=claude_haiku_4_5,"
                              "screening.reviewer_b=gemini_2_5_flash,screening.judge=claude_sonnet_4_6")
     assert LLMClassifier(FakeLLM({})).signature == "llm-single screening-v1"  # a client without model names
+    single = cfg.model_copy(update={"llm": cfg.llm.model_copy(update={"strategy": "single"})})
+    clf, ext = classifiers.classifier(single), extractors.extractor(single)
+    assert isinstance(clf, LLMClassifier) and isinstance(ext, SingleExtractor)
+    assert clf.signature == "llm-single screening-v1 screening.reviewer_a=claude_haiku_4_5"
     with pytest.raises(NotImplementedError, match="form.json"):
         extractors.LLMFormDesigner(None).draft("", [])
+
+
+def test_llm_log_goes_to_the_project_folder(root, monkeypatch, tmp_path):  # noqa: F811
+    from lit_review import cli
+    monkeypatch.delenv("LITKIT_LLM_LOG", raising=False)
+    monkeypatch.setattr(cli, "_USER_LLM_LOG", None)
+    ok(root, "status")
+    assert os.environ["LITKIT_LLM_LOG"] == str(root.resolve() / "runs" / "llm_calls.jsonl")
+    monkeypatch.setattr(cli, "_USER_LLM_LOG", str(tmp_path / "mine.jsonl"))
+    ok(root, "status")
+    assert os.environ["LITKIT_LLM_LOG"] == str(tmp_path / "mine.jsonl")

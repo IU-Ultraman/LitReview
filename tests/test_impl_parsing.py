@@ -67,7 +67,14 @@ def test_pdf(tmp_path):
     doc = parse_one(PdfParser(), pdf)
     assert texts(doc) == {"page1": ["Agents are evaluated on tasks with GPT-4o.", "Second paragraph."],
                           "page3": ["Page three."]}
-    assert doc.parser_version.startswith("1-pypdf")
+    assert doc.parser_version.startswith("2-pypdf")
+
+
+def test_pdf_text_is_valid_utf8():
+    from lit_review.impl.parsing import _valid
+    assert _valid("x \ud835\udc65 y") == "x \U0001d465 y"  # a surrogate pair is joined
+    assert _valid("x \ud835 y") == "x \ufffd y"  # a lone one is replaced
+    _valid("x \ud835 y").encode("utf-8")
 
 
 def test_pdf_without_text_fails(tmp_path):
@@ -112,3 +119,30 @@ def test_upload_and_parse_in_project(tmp_path):
         prep.parse_fulltexts(data, p, run_id="parse")
     docs = prep.fulltext_documents(data)
     assert {pid: d.parser for pid, d in docs.items()} == {"P1": "pdf", "P2": "jats", "P3": "html", "P4": "html"}
+
+
+def test_pdf_page_pypdf_cannot_read_is_dropped():
+    from lit_review.impl.parsing import _page_text
+
+    class Broken(dict):
+        def extract_text(self):
+            raise RuntimeError("Reached maximum number of tokens per stream.")
+    assert _page_text(Broken()) == ""
+
+
+def test_a_project_can_be_moved_after_upload(tmp_path):
+    """File paths inside the project are stored relative to it."""
+    import json
+    import shutil
+    root = tmp_path / "a"
+    data = root / "data"
+    (data / "files").mkdir(parents=True)
+    pdf = make_pdf(data / "files" / "P1.pdf", [["Hello."]])
+    prep.upload(data, "P1", pdf, run_id="up")
+    stored = json.loads((data / prep.RETRIEVAL).read_text())["artifacts"][0]["path"]
+    assert stored == "data/files/P1.pdf"
+    shutil.move(root, tmp_path / "b")
+    moved = tmp_path / "b" / "data"
+    assert prep.retrievals(moved)["P1"].main.path == str(tmp_path / "b" / "data" / "files" / "P1.pdf")
+    prep.parse_fulltexts(moved, parsers(None)[0], run_id="parse")
+    assert "P1" in prep.fulltext_documents(moved)

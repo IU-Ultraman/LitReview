@@ -143,10 +143,14 @@ class DualExtractor:
         for i in range(0, len(form.fields), FIELDS_PER_CALL):
             chunk = form.fields[i:i + FIELDS_PER_CALL]
             user = "Fields to extract:\n" + "\n".join(map(_field_text, chunk)) + f"\n\nPaper text:\n{_text(document)}"
-            ra, rb = (self._ask(op, EXTRACTOR_RULES, user, Answers, document) for op in self.operations[:2])
-            a, b = self._by_field(ra.output, chunk), self._by_field(rb.output, chunk)
-            out += [self._field(f, (a[f.name], ra), (b[f.name], rb), document, form) for f in chunk]
+            out += self._chunk(chunk, user, document, form)
         return out
+
+    def _chunk(self, chunk: list[ExtractionField], user: str, document: Document,
+               form: ExtractionForm) -> list[ExtractionRecord]:
+        ra, rb = (self._ask(op, EXTRACTOR_RULES, user, Answers, document) for op in self.operations[:2])
+        a, b = self._by_field(ra.output, chunk), self._by_field(rb.output, chunk)
+        return [self._field(f, (a[f.name], ra), (b[f.name], rb), document, form) for f in chunk]
 
     @staticmethod
     def _by_field(answers: Answers, fields: list[ExtractionField]) -> dict[str, FieldAnswer]:
@@ -217,5 +221,24 @@ class DualExtractor:
         })
 
 
-def extractor(cfg: Config) -> DualExtractor:
-    return DualExtractor(llm.client(cfg))
+class SingleExtractor(DualExtractor):
+    """One model fills the form, several fields per call. A value given with high confidence whose
+    quote is located is accepted; anything else is left to a person. Operation:
+    extraction.extractor_a."""
+
+    strategy = "llm-single"
+    operations = ("extraction.extractor_a",)
+
+    def _chunk(self, chunk: list[ExtractionField], user: str, document: Document,
+               form: ExtractionForm) -> list[ExtractionRecord]:
+        r = self._ask(self.operations[0], EXTRACTOR_RULES, user, Answers, document)
+        answers, out = self._by_field(r.output, chunk), []
+        for f in chunk:
+            rec = self._record("extractor", answers[f.name], r, f, document, form)
+            out.append(self._final(rec, [rec], document, f, rec.confidence == ACCEPT, agreement="single"))
+        return out
+
+
+def extractor(cfg: Config) -> SingleExtractor | DualExtractor:
+    """`[llm] strategy`: single -> SingleExtractor, dual -> DualExtractor."""
+    return (SingleExtractor if cfg.llm.strategy == "single" else DualExtractor)(llm.client(cfg))

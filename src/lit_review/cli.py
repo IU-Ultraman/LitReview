@@ -3,6 +3,8 @@ next command; every other command does one step. See docs/WORKFLOW.md."""
 from __future__ import annotations
 
 import argparse
+import csv
+import os
 import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -11,12 +13,14 @@ from lit_review import preparation as prep
 from lit_review.core import sheets
 from lit_review.core.agreement import kappa_text
 from lit_review.core.config import implementation
-from lit_review.core.project import Project, audit, init
+from lit_review.core.project import Project, audit, init, locate
 from lit_review.stages import extraction, identification, protocol, retrieval
 from lit_review.stages.screening import ScreeningStage
 from lit_review.workflow import render, status
 
 STAGES = ["abstract", "fulltext"]
+LLM_LOG = "runs/llm_calls.jsonl"  # model calls and their cost, under the project folder
+_USER_LLM_LOG = os.environ.get("LITKIT_LLM_LOG")  # set by the user: kept
 
 
 def _run_id(command: str) -> str:
@@ -28,7 +32,7 @@ def _paths(paths: list[Path], project: Project) -> str:
 
 
 def cmd_init(a, _):
-    p = init(Path(a.dir), a.type)
+    p = init(locate(a.dir), a.type)
     print(f"created {p.root}: edit review.toml (reviewers, adjudicator, implementations) and protocol/*.md,\n"
           f"then run `litreview --project {p.root} protocol lock`")
 
@@ -60,14 +64,25 @@ def cmd_dedup(_, p):
     print(f"{len(r.papers):,} unique records, {r.n_removed:,} duplicates removed")
 
 
+def _given(path: str | None) -> dict[str, str] | None:
+    """--papers: a CSV with paper_id (and optionally reviewer), or one paper id per line."""
+    if path is None:
+        return None
+    lines = [x for x in Path(path).read_text(encoding="utf-8-sig").splitlines() if x.strip()]
+    if lines and lines[0].split(",")[0].strip() == "paper_id":
+        return {r["paper_id"].strip(): (r.get("reviewer") or "").strip() for r in csv.DictReader(lines)}
+    return {x.strip(): "" for x in lines}
+
+
 def cmd_calibrate(a, p):
-    print("calibration sheets (one per reviewer, blind):\n" + _paths(ScreeningStage(a.stage).new_calibration_round(p), p))
+    paths = ScreeningStage(a.stage).new_calibration_round(p, _given(a.papers))
+    print("calibration sheets (one per reviewer):\n" + _paths(paths, p))
 
 
 def cmd_validate(a, p):
     s = ScreeningStage(a.stage)
     if a.action == "new":
-        print("validation sheets:\n" + _paths(s.new_validation_set(p), p))
+        print("validation sheets:\n" + _paths(s.new_validation_set(p, _given(a.papers), force=a.force), p))
     else:
         run = s.run_validation_ai(p, implementation(p.config, "classifier"), run_id=_run_id("validate"))
         val = s.validation(p)
@@ -155,13 +170,21 @@ def cmd_report(a, p):
     print("reports:\n" + _paths(paths, p))
 
 
+def cmd_export(a, p):
+    from lit_review import export
+    out = export.export(p)
+    print(f"results: {p.rel(out)}/ (start with {p.rel(out / 'README.md')})")
+
+
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="litreview", description=__doc__)
-    ap.add_argument("--project", default=".", help="project folder (default: the current folder)")
+    ap.add_argument("--project", default=".", help="project folder (default: the current folder); a bare name "
+                    "is a project under reviews/ in the LitReview folder (or $LITREVIEW_HOME)")
     sub = ap.add_subparsers(dest="command", required=True)
 
     s = sub.add_parser("init", help="create a project folder")
-    s.add_argument("dir")
+    s.add_argument("dir", help="a bare name goes under reviews/ in the LitReview folder (or $LITREVIEW_HOME); "
+                   "a path (./x, ~/x, /x, a/b) is used as given")
     s.add_argument("--type", choices=["scoping", "systematic"], default="scoping")
     s.set_defaults(func=cmd_init, needs_project=False)
     sub.add_parser("status", help="every stage, what it waits for, the next command").set_defaults(func=cmd_status)
@@ -185,11 +208,15 @@ def parser() -> argparse.ArgumentParser:
     s = sub.add_parser("calibrate", help="draw the next calibration round of a stage")
     s.add_argument("action", choices=["new"])
     s.add_argument("stage", choices=STAGES)
+    s.add_argument("--papers", help="use these papers instead of a random draw (a deviation): CSV with paper_id")
     s.set_defaults(func=cmd_calibrate)
 
     s = sub.add_parser("validate", help="draw the validation set, or let the AI screen it")
     s.add_argument("action", choices=["new", "run-ai"])
     s.add_argument("stage", choices=STAGES)
+    s.add_argument("--papers", help="new: use these papers instead of a random draw (a deviation): CSV with "
+                   "paper_id and, with one reviewer per paper, reviewer")
+    s.add_argument("--force", action="store_true", help="new: draw although calibration has not passed (a deviation)")
     s.set_defaults(func=cmd_validate)
 
     s = sub.add_parser("screen", help="AI full run, or export the sheets the human policy asks for")
@@ -219,6 +246,8 @@ def parser() -> argparse.ArgumentParser:
     s = sub.add_parser("report", help="write the HTML reports and the PRISMA diagram to reports/")
     s.add_argument("which", nargs="*", help="e.g. prisma status abstract-calibration (default: all)")
     s.set_defaults(func=cmd_report)
+    sub.add_parser("export", help="the whole review, start to end, as files in results/").set_defaults(
+        func=cmd_export)
 
     s = sub.add_parser("fulltext", help="retrieve, upload, mark unavailable, parse")
     s.add_argument("action", choices=["retrieve", "upload", "unavailable", "parse"])
@@ -234,7 +263,9 @@ def main(argv: list[str] | None = None) -> int:
     a = parser().parse_args(argv)
     try:
         if getattr(a, "needs_project", True):
-            a.func(a, Project.open(Path(a.project)))
+            p = Project.open(locate(a.project))
+            os.environ["LITKIT_LLM_LOG"] = _USER_LLM_LOG or str(p.root.resolve() / LLM_LOG)
+            a.func(a, p)
         else:
             a.func(a, None)
     except (ValueError, LookupError, FileExistsError, FileNotFoundError) as e:

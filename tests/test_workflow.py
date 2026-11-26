@@ -8,6 +8,7 @@ import pytest
 from conftest import corpus, extraction_gold, gold
 
 from lit_review import classification as cl
+from lit_review import preparation as prep
 from lit_review.cli import main
 from lit_review.core.agreement import agreement, passes
 from lit_review.core.config import load_config
@@ -322,6 +323,20 @@ def extract(root: Path, capsys) -> None:
     table = list(csv.DictReader((root / "data" / "extraction" / "table.csv").open()))
     assert len(table) == len(extraction.population(p)) and all(t["sample_size"] for t in table)
 
+    ok(root, "export")  # the whole review as files, start to end
+    res = root / "results"
+    for f in ("00-protocol/criteria.md", "01-identification/searches.csv", "02-deduplication/unique_records.csv",
+              "03-abstract-screening/7-final_decisions.csv", "04-fulltext-retrieval/retrieval.csv",
+              "05-fulltext-screening/7-final_decisions.csv", "06-extraction/2-pilot_1.csv",
+              "06-extraction/7-data_table.csv", "07-prisma/flow.csv", "08-reports/prisma.html",
+              "09-audit/audit.csv", "README.md"):
+        assert (res / f).exists(), f
+    finals_ = list(csv.DictReader((res / "03-abstract-screening/7-final_decisions.csv").open()))
+    assert len(finals_) == len(prep.papers(root / "data"))
+    assert len(list(csv.DictReader((res / "06-extraction/5-final_values.csv").open()))) == \
+        len(table) * len(extraction.form(p).fields)
+    assert "NOT FINAL" not in (res / "README.md").read_text()
+
 
 def test_failed_gate_blocks_the_run_unless_forced(root, capsys):
     calibrate(root, "abstract", flip=set())
@@ -339,9 +354,21 @@ def test_failed_gate_blocks_the_run_unless_forced(root, capsys):
     assert stage_state(root, "abstract").status == "failed"
     assert cli(root, "screen", "run", "abstract") == 1
     ok(root, "screen", "run", "abstract", "--force")
+    assert cli(root, "validate", "new", "abstract") == 1  # calibration failed
+    used = set(ids) | {r["paper_id"] for s in (root / "sheets" / "outbox").glob("abstract-calibration-1-*.csv")
+                       for r in csv.DictReader(s.open())}
+    given = root / "given.csv"
+    pick = sorted({p.paper_id for p in prep.papers(root / "data")} - used)[:4]
+    given.write_text("paper_id\n" + "\n".join(pick) + "\n")
+    before = outbox(root)
+    ok(root, "validate", "new", "abstract", "--papers", str(given), "--force")
+    assert {r["paper_id"] for s in new_sheets(root, before) for r in csv.DictReader(s.open())} == set(pick)
     capsys.readouterr()
     ok(root, "status")
-    assert "R7 abstract: screen run" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "R7 abstract: screen run" in out
+    assert "abstract: abstract-validation-1 = 'papers given by the team'" in out
+    assert "abstract: abstract-validation-1 = 'drawn before calibration passed'" in out
 
 
 def test_ai_plus_uncertain_routes_unsure_and_audits_excludes(root):
@@ -421,3 +448,17 @@ def test_bad_sheet_rows_are_refused(root):
         w.writeheader()
         w.writerows(rows)
     assert cli(root, "import", str(bad)) == 1
+
+
+def test_a_bare_project_name_goes_under_the_reviews_home(tmp_path, monkeypatch, capsys):
+    from lit_review.core.project import locate, reviews_home
+    monkeypatch.setenv("LITREVIEW_HOME", str(tmp_path / "home"))
+    monkeypatch.chdir(tmp_path)
+    assert main(["init", "rev1"]) == 0
+    assert (tmp_path / "home" / "rev1" / "review.toml").exists()
+    assert main(["--project", "rev1", "next"]) == 0
+    assert main(["init", "./here"]) == 0 and (tmp_path / "here" / "review.toml").exists()
+    assert locate("here") == Path("here")  # a project in the current folder wins
+    assert locate("sub/x") == Path("sub/x") and locate("/abs") == Path("/abs")
+    monkeypatch.delenv("LITREVIEW_HOME")
+    assert reviews_home() == Path(__file__).resolve().parents[1] / "reviews"  # the LitReview folder

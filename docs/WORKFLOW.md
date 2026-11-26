@@ -209,6 +209,7 @@ litreview fulltext retrieve | parse | upload <paper> <file> | unavailable <paper
 litreview form confirm                     protocol/extraction_form.md; a changed form is a new version
 litreview extract pilot new|run-ai | run [--force] | export | adjudicate
 litreview report [<name>...]
+litreview export                           results/: every step as CSV, start to end
 # to come: appraise ...
 ```
 

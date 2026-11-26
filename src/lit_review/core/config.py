@@ -101,6 +101,7 @@ class Implementations(_Model):
 
 
 class LLM(_Model):
+    strategy: Literal["single", "dual"]  # single model, or two models and a judge
     models: dict[str, str]  # operation (e.g. "screening.judge") -> LitKit model registry name
 
 

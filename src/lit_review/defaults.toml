@@ -26,6 +26,9 @@ parsers = "lit_review.impl.parsing:parsers"             # returns a list of LitK
 
 [llm]                            # models for the built-in classifier and extractor (OpenRouter,
                                  # OPENROUTER_API_KEY); names from LitKit's model registry
+strategy = "dual"                # dual: reviewer A and B, a judge when they disagree or are unsure
+                                 # single: one model (reviewer_a / extractor_a); its unsure or
+                                 # low-confidence answers go to a person
 [llm.models]                     # operation -> model
 "screening.reviewer_a" = "claude_haiku_4_5"
 "screening.reviewer_b" = "gemini_2_5_flash"

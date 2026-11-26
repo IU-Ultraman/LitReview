@@ -26,6 +26,8 @@ source .venv/bin/activate      # 在 LitReview 目录里执行；之后 `litrevi
 
 不激活的话，就在 LitReview 目录里用 `uv run litreview ...`，并用 `--project <目录>` 指定项目。每条命令都可以加 `--project`（默认是当前目录）；下面的例子都在项目目录里执行。
 
+项目放在哪：`litreview init <名字>` 只给名字时，建在 LitReview 目录下的 `reviews/<名字>`（git 不跟踪 `reviews/`），`--project <名字>` 也到那里找。给一个路径（`./x`、`~/x`、`/x`、`a/b`）就建在指定位置；设置环境变量 `LITREVIEW_HOME` 可以改默认文件夹。
+
 ## 最需要记住的命令
 
 ```bash
@@ -54,7 +56,7 @@ next: litreview adjudicate abstract
 ### 0. 建项目，锁定方案
 
 ```bash
-litreview init my-review                 # 系统综述加 --type systematic
+litreview init my-review                 # 建在 LitReview 目录的 reviews/my-review（或给一个路径）；系统综述加 --type systematic
 cd my-review
 ```
 
@@ -149,6 +151,7 @@ litreview fulltext parse
 
 ```bash
 litreview report                 # 所有报告写到 reports/；也可以只生成几份：litreview report prisma status
+litreview export                 # 整个过程从头到尾导出为 results/ 下的 CSV（每步一个文件夹）
 ```
 
 每份报告是一个独立的 HTML 文件（用浏览器打开，可以直接发给合作者）：`status.html`、`prisma.html`（PRISMA 2020 / PRISMA-ScR 流程图，按检索轮次拆分）、`protocol.html`、`identification.html`、`retrieval.html`，以及每个筛选阶段的 `<stage>-calibration.html`、`<stage>-validation.html`、`<stage>-screening.html`。每份阶段报告最后有一段由数据生成、可以改写进论文 Methods 的文字。在所有阶段完成之前，流程图会标明"Not final"，并用灰色显示还在等待的记录。数据有任何变化后重新生成即可。
@@ -235,7 +238,7 @@ litreview extract adjudicate            # 改动交给裁决人确认，然后�
 | `classifier` | 审稿模型 A 和 B，一次复议，再交给裁判；不确定时判 `unsure` |
 | `extractor` | 每个字段由提取模型 A 和 B 提取，不一致时交给裁判 |
 
-分类器和提取器调用 OpenRouter：设置环境变量 `OPENROUTER_API_KEY`；要换模型，在 review.toml 的 `[llm.models]` 里改（名字来自 LitKit 的模型注册表）。要用自己的实现，就写一个 Python 函数（`module:function`），接收设置、返回对应的对象：
+分类器和提取器调用 OpenRouter：设置环境变量 `OPENROUTER_API_KEY`（见 `.env.example`）；要换模型，在 review.toml 的 `[llm.models]` 里改（名字来自 LitKit 的模型注册表）。`[llm] strategy = "single"` 改为只用一个模型（`screening.reviewer_a`、`extraction.extractor_a`），不用 A、B 加裁判；它回答 `unsure` 或低置信度的交给人。要用自己的实现，就写一个 Python 函数（`module:function`），接收设置、返回对应的对象：
 
 ```toml
 [implementations]
@@ -253,6 +256,8 @@ my-review/
 ├── sheets/outbox/       发给审稿人的表；sheets/inbox/ 放返回的表
 ├── data/                pipeline 存的所有数据（JSONL）；不要手工修改
 ├── reports/             HTML 报告（litreview report）
+├── results/             每一步的结果（CSV），从头到尾（litreview export）
+├── runs/llm_calls.jsonl 模型调用记录和费用
 └── audit.jsonl          每条改过数据的命令一行
 ```
 

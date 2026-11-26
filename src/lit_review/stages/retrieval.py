@@ -16,7 +16,6 @@ from lit_review.core.config import Deviation
 from lit_review.core.project import Project, audit
 from lit_review.stages import protocol
 from lit_review.stages.base import Action, StageState
-from lit_review.store import append
 
 UPLOAD_TYPES = [".pdf", ".xml", ".html", ".htm"]  # what LitKit's register_upload accepts
 REASONS = ["cannot-download", "no-identifier", "withdrawn", "not-in-language", "other"]
@@ -64,7 +63,7 @@ def unavailable(project: Project, paper_id: str, reason: str, *, run_id: str, no
         r = RetrievalResult(paper_id=paper_id, status="not_retrieved", attempts=prev.attempts if prev else [],
                             provenance=Provenance(producer="retrieval.unavailable", run_id=run_id),
                             extensions={prep.PIPELINE: {"reason": text}})
-        append(project.data / prep.RETRIEVAL, [r])
+        prep.store_retrievals(project.data, [r])
     audit(project, "fulltext unavailable", paper=paper_id, reason=text)
     return r
 

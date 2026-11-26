@@ -154,8 +154,19 @@ class ScreeningStage:
         if len(project.config.review.reviewers) < 2:
             raise ValueError("set review.reviewers in review.toml (at least two people)")
 
-    def new_calibration_round(self, project: Project) -> list[Path]:
-        """Draws the next round and writes one blind sheet per reviewer."""
+    def _given(self, project: Project, given: dict[str, str], used: set[str]) -> list[str]:
+        """The papers of a given sample (paper_id -> reviewer or ""), checked."""
+        pop = set(self.population(project))
+        if bad := sorted(p for p in given if p not in pop):
+            raise ValueError(f"not in the {self.name} population: {', '.join(bad[:10])}")
+        if bad := sorted(set(given) & used):
+            raise ValueError(f"already in another sample: {', '.join(bad[:10])}")
+        if bad := sorted({r for r in given.values() if r and r not in project.config.review.reviewers}):
+            raise ValueError(f"not a reviewer in review.toml: {', '.join(bad)}")
+        return sorted(given)
+
+    def new_calibration_round(self, project: Project, given: dict[str, str] | None = None) -> list[Path]:
+        """Draws the next round (or takes the given papers) and writes one sheet per reviewer."""
         self._check_ready(project)
         cal = self.calibration(project)
         if cal.rounds and not cal.rounds[-1].complete:
@@ -164,34 +175,45 @@ class ScreeningStage:
         used = {p for s in sampling.samples(project, self.name) for p in s.paper_ids}
         n = len(self.samples(project, "calibration")) + 1
         sid = f"{self.name}-calibration-{len(sampling.samples(project, self.name, 'calibration')) + 1}"
-        ids = sampling.draw(self.population(project), used, cfg.round_size, project.config.review.seed, sid)
+        ids = (self._given(project, given, used) if given is not None
+               else sampling.draw(self.population(project), used, cfg.round_size, project.config.review.seed, sid))
         if not ids:
             raise ValueError("no papers left to draw")
         sample = sampling.Sample(sample_id=sid, stage=self.name, kind="calibration", round=n,
                                  task_hash=protocol.task(project, self.name).hash(), seed=project.config.review.seed,
-                                 blind=cfg.blind, assignments={r: ids for r in reviewers})
+                                 blind=cfg.blind, assignments={r: ids for r in reviewers}, given=given is not None)
         sampling.save_sample(project, sample)
-        audit(project, "calibrate new", stage=self.name, sample=sid, papers=len(ids))
+        audit(project, "calibrate new", stage=self.name, sample=sid, papers=len(ids), given=given is not None)
         return self._sample_sheets(project, sample)
 
-    def new_validation_set(self, project: Project) -> list[Path]:
+    def new_validation_set(self, project: Project, given: dict[str, str] | None = None,
+                           force: bool = False) -> list[Path]:
+        """Draws the validation set (or takes the given papers); needs a passed calibration unless
+        forced (a deviation)."""
         self._check_ready(project)
         cal = self.calibration(project)
-        if not cal.passed:
-            raise ValueError("calibration has not passed: " + "; ".join(cal.reasons))
+        if not cal.passed and not force:
+            raise ValueError("calibration has not passed: " + "; ".join(cal.reasons)
+                             + " (or --force, reported as a deviation)")
         if self.samples(project, "validation"):
             raise ValueError("this protocol version already has a validation set")
         cfg, reviewers, seed = self.settings(project).validation, project.config.review.reviewers, project.config.review.seed
         used = {p for s in sampling.samples(project, self.name) for p in s.paper_ids}
         sid = f"{self.name}-validation-{len(sampling.samples(project, self.name, 'validation')) + 1}"
-        ids = sampling.draw(self.population(project), used, cfg.size, seed, sid)
-        assignments = ({r: ids for r in reviewers} if cfg.reviewers_per_paper == 2
-                       else sampling.split(ids, reviewers, seed, sid, first_round(project)))
+        ids = (self._given(project, given, used) if given is not None
+               else sampling.draw(self.population(project), used, cfg.size, seed, sid))
+        if cfg.reviewers_per_paper == 2:
+            assignments = {r: ids for r in reviewers}
+        elif given and all(given.values()):  # the team said who screens which paper
+            assignments = {r: sorted(p for p in ids if given[p] == r) for r in reviewers}
+        else:
+            assignments = sampling.split(ids, reviewers, seed, sid, first_round(project))
         sample = sampling.Sample(sample_id=sid, stage=self.name, kind="validation", round=1,
                                  task_hash=protocol.task(project, self.name).hash(), seed=seed, blind=cfg.blind,
-                                 assignments=assignments)
+                                 assignments=assignments, given=given is not None, forced=not cal.passed)
         sampling.save_sample(project, sample)
-        audit(project, "validate new", stage=self.name, sample=sid, papers=len(ids))
+        audit(project, "validate new", stage=self.name, sample=sid, papers=len(ids), given=given is not None,
+              force=not cal.passed, gate_problems=cal.reasons)
         return self._sample_sheets(project, sample)
 
     # --- AI runs ---------------------------------------------------------------
@@ -553,6 +575,11 @@ class ScreeningStage:
                for r in self.ai_runs(project) if r.forced]
         if protocol.current(project) is None:
             return out
+        out += [Deviation(f"{self.name}: {s.sample_id}", "papers given by the team", "random draw",
+                          "R4" if s.kind == "calibration" else "R7", "not a random sample")
+                for s in self.samples(project) if s.given]
+        out += [Deviation(f"{self.name}: {s.sample_id}", "drawn before calibration passed", "calibration passed",
+                          "R4", "validation set drawn with --force") for s in self.samples(project) if s.forced]
         outside = sorted(set(self.decisions(project)) - set(self.population(project)))
         if outside and self.name == "fulltext":
             out.append(Deviation(f"{self.name}: decisions outside the stage", f"{len(outside)} papers",

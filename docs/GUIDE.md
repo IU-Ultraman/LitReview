@@ -31,12 +31,27 @@ AI screening and extraction call models through OpenRouter. Put the key in the e
 in a `.env` file in the project folder or above it, and **never commit it**:
 
 ```bash
-echo 'OPENROUTER_API_KEY=sk-or-...' > ~/Dropbox/reviews/.env
+cp .env.example ~/Dropbox/reviews/.env    # then fill in the key
 ```
 
-Model calls, with their cost, are logged to `runs/llm_calls.jsonl` under the folder the command
-runs in. There is no spending cap yet: the first time with a real model, run the validation set
+Model calls, with their cost, are logged to `runs/llm_calls.jsonl` in the project folder (or
+to the file `LITKIT_LLM_LOG` names). There is no spending cap yet: the first time with a real model, run the validation set
 (about 100 papers), look at the cost, then run everything.
+
+**Choosing models**: in `review.toml`, only what changes:
+
+```toml
+[llm]
+strategy = "dual"      # dual: models A and B, a judge when they disagree or are unsure (default)
+                       # single: one model (reviewer_a / extractor_a), cheaper; its unsure or
+                       #         low-confidence answers go to a person
+[llm.models]
+"screening.reviewer_a" = "claude_haiku_4_5"
+"screening.reviewer_b" = "gpt_5_mini"
+```
+
+Model names come from LitKit's model registry. After changing the strategy or a model, run
+`validate run-ai` again.
 
 ## 2. The whole process
 
@@ -63,9 +78,9 @@ litreview status      # every stage: where it stands, whom it waits for, deviati
 ### 3.1 Create the project, lock the protocol
 
 ```bash
-cd ~/Dropbox/reviews
-litreview init agentic-ai-2027
-cd agentic-ai-2027
+litreview init agentic-ai-2027                    # in reviews/agentic-ai-2027 of the LitReview folder
+# or anywhere: litreview init ~/Dropbox/reviews/agentic-ai-2027
+cd reviews/agentic-ai-2027                        # or: litreview --project agentic-ai-2027 <command>
 ```
 
 Edit three files:
@@ -211,7 +226,12 @@ The final values are `data/extraction/table.csv`: one row per study, one column 
 
 ```bash
 litreview report
+litreview export      # every step as CSV in results/, for the supplementary material
 ```
+
+`results/` has one numbered folder per step (00-protocol, 01-identification, 02-deduplication,
+03-abstract-screening, 04-fulltext-retrieval, 05-fulltext-screening, 06-extraction, 07-prisma,
+08-reports, 09-audit); `results/README.md` lists every file and the PRISMA numbers.
 
 Open `reports/status.html`; its navigation leads to every report:
 

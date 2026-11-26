@@ -39,6 +39,11 @@ Without it, run `uv run litreview ...` from inside the LitReview folder and name
 with `--project <folder>`. Every command takes `--project` (default: the current folder); the
 examples below run inside the project folder.
 
+Where projects go: `litreview init <name>` with a bare name creates `reviews/<name>` in the
+LitReview folder (git ignores `reviews/`), and `--project <name>` finds it there. Give a path
+(`./x`, `~/x`, `/x`, `a/b`) to put a project anywhere else, or set `LITREVIEW_HOME` to change
+the default folder.
+
 ## The one command to remember
 
 ```bash
@@ -68,7 +73,7 @@ next: litreview adjudicate abstract
 ### 0. Create the project and lock the protocol
 
 ```bash
-litreview init my-review                 # --type systematic for a systematic review
+litreview init my-review                 # in reviews/my-review of the LitReview folder (or give a path); --type systematic
 cd my-review
 ```
 
@@ -176,6 +181,7 @@ round), `validate new fulltext` (80) and `validate run-ai fulltext`, then `scree
 
 ```bash
 litreview report                 # all reports into reports/; or name some: litreview report prisma status
+litreview export                 # the whole review, start to end, as CSV files in results/ (one folder per step)
 ```
 
 One self-contained HTML file per report (open in a browser, mail to co-authors):
@@ -283,8 +289,10 @@ The built-in implementations are the defaults (`[implementations]` in
 | `classifier` | reviewer A and B, one reconsideration, a judge; not confident = `unsure` |
 | `extractor` | extractor A and B per field, a judge on disagreement |
 
-The classifier and extractor call OpenRouter: set `OPENROUTER_API_KEY` and, to change models,
-`[llm.models]` in review.toml (names from LitKit's model registry). To use your own part, name a
+The classifier and extractor call OpenRouter: set `OPENROUTER_API_KEY` (see `.env.example`) and, to change models,
+`[llm.models]` in review.toml (names from LitKit's model registry). `[llm] strategy = "single"`
+uses one model (`screening.reviewer_a`, `extraction.extractor_a`) in place of A, B and a judge;
+its `unsure` or low-confidence answers go to a person. To use your own part, name a
 Python function (`module:function`) that gets the settings and returns the object:
 
 ```toml
@@ -304,6 +312,8 @@ my-review/
 ├── sheets/outbox/       sheets for the reviewers;  sheets/inbox/ for the returned ones
 ├── data/                everything the pipeline stores (JSONL); do not edit by hand
 ├── reports/             HTML reports (litreview report)
+├── results/             every step as CSV, start to end (litreview export)
+├── runs/llm_calls.jsonl model calls and their cost
 └── audit.jsonl          one line per command that changed data
 ```
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import getpass
 import json
+import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,6 +13,26 @@ from lit_review.core.config import Config, default_text, load_config
 
 CONFIG = "review.toml"
 AUDIT = "audit.jsonl"
+HOME_ENV = "LITREVIEW_HOME"
+
+
+def reviews_home() -> Path:
+    """Where projects named without a path go: $LITREVIEW_HOME, else reviews/ in the LitReview
+    folder (a source checkout), else reviews/ in the current folder."""
+    if os.environ.get(HOME_ENV):
+        return Path(os.environ[HOME_ENV]).expanduser()
+    repo = Path(__file__).resolve().parents[3]
+    return (repo if (repo / "pyproject.toml").exists() else Path.cwd()) / "reviews"
+
+
+def locate(name: str) -> Path:
+    """A project folder as given: a bare name (no "/", "~" or ".") is a project under
+    reviews_home(), unless a project of that name is in the current folder; anything else is
+    a path."""
+    path = Path(name).expanduser()
+    if name in (".", "..") or path.is_absolute() or len(path.parts) > 1 or name.startswith((".", "~")):
+        return path
+    return path if (path / CONFIG).exists() else reviews_home() / name
 
 PROTOCOL_TEMPLATE = """# Protocol
 

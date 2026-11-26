@@ -282,5 +282,6 @@ class DualReviewerClassifier:
         return _settle(self._final(basis, parts, document, failed), True, task, pathway=pathway)
 
 
-def classifier(cfg: Config) -> DualReviewerClassifier:
-    return DualReviewerClassifier(llm.client(cfg))
+def classifier(cfg: Config) -> LLMClassifier | DualReviewerClassifier:
+    """`[llm] strategy`: single -> LLMClassifier, dual -> DualReviewerClassifier."""
+    return (LLMClassifier if cfg.llm.strategy == "single" else DualReviewerClassifier)(llm.client(cfg))

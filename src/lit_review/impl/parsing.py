@@ -3,6 +3,7 @@ text layer), JATS XML (Europe PMC / PMC) and HTML. Each gives one canonical text
 and paragraphs as offsets into it; sentences are left to a segmenter."""
 from __future__ import annotations
 
+import logging
 import re
 import xml.etree.ElementTree as ET
 from bisect import bisect_left
@@ -65,20 +66,54 @@ class _Builder:
 
 # --- PDF -------------------------------------------------------------------------
 
+logging.getLogger("pypdf").setLevel(logging.ERROR)  # one broken font map can log thousands of lines
+
+
+def _valid(text: str) -> str:
+    """Surrogate pairs joined, lone surrogates (broken font maps, e.g. math italics) replaced by
+    U+FFFD: the text must be valid UTF-8 to be stored."""
+    return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
+
+def _page_text(page) -> str:
+    """The page's text; "" when pypdf cannot read it. A font descriptor with several embedded
+    font files (which pypdf refuses) is read again with only the first, in memory."""
+    try:
+        return page.extract_text() or ""
+    except Exception as e:  # noqa: BLE001 (pypdf raises many kinds on broken pages): page dropped
+        if "More than one /FontFile" not in str(e):
+            return ""
+    fonts = (page.get("/Resources") or {}).get("/Font") or {}
+    for ref in fonts.values():
+        font = ref.get_object()
+        for desc in [font.get("/FontDescriptor"),
+                     *(d.get_object().get("/FontDescriptor") for d in font.get("/DescendantFonts") or [])]:
+            desc = desc.get_object() if desc is not None else None
+            files = [k for k in ("/FontFile", "/FontFile2", "/FontFile3") if desc is not None and k in desc]
+            for k in files[1:]:
+                del desc[k]
+    try:
+        return page.extract_text() or ""
+    except Exception:  # noqa: BLE001 (pypdf raises many kinds on broken pages): page dropped
+        return ""
+
 
 class PdfParser:
     """Text layer of a PDF via pypdf, one section per page: paragraphs split on blank lines,
-    hyphenated line breaks joined, empty pages dropped. No layout analysis, no OCR."""
+    hyphenated line breaks joined, empty pages dropped, and pages pypdf cannot read (broken
+    fonts or streams) skipped, so one bad page does not lose the paper. No layout analysis,
+    no OCR."""
 
     name = "pdf"
-    version = f"1-pypdf{pypdf.__version__}"
+    version = f"2-pypdf{pypdf.__version__}"
     formats: ClassVar[set[str]] = {"pdf"}
 
     def parse(self, result: RetrievalResult) -> Document:
         b = _Builder()
         for i, page in enumerate(pypdf.PdfReader(result.main.path).pages, 1):
             sec = b.section(f"page{i}", f"Page {i}")
-            for block in re.split(r"\n\s*\n", page.extract_text() or ""):
+            for block in re.split(r"\n\s*\n", _valid(_page_text(page))):
                 block = re.sub(r"(?<=\w)-\n(?=[a-zﬀ-ﬆ])", "", block)  # evalu-|ation (also ﬁ ligatures)
                 block = re.sub(r"(?<=\w)-\n(?=[A-Z0-9])", "-", block)  # GPT-|4o
                 b.paragraph(sec, " ".join(block.split()))

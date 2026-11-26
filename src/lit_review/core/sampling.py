@@ -26,6 +26,8 @@ class Sample(BaseModel):
     seed: int
     blind: bool
     assignments: dict[str, list[str]]  # reviewer -> paper ids
+    given: bool = False  # papers given by the team (--papers), not drawn at random
+    forced: bool = False  # drawn although the calibration gate had not passed (--force)
     created_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
 
     @property

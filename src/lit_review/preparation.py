@@ -11,7 +11,7 @@ from litkit.preparation.search import Searcher, SearchImporter, check_search_res
 from litkit.results import StepResult, check_run_id
 from litkit.schemas import DedupResult, Document, Paper, RetrievalResult, SearchResult
 
-from lit_review.store import append, latest, load, save, write
+from lit_review.store import LEADS, append, latest, load, log_failures, save, write
 
 SEARCH = "search_results.jsonl"
 DEDUP = "dedup.json"
@@ -83,9 +83,31 @@ def papers(data: Path) -> list[Paper]:
     return load(data / PAPERS, Paper)
 
 
+def _paths(r: RetrievalResult, fn) -> RetrievalResult:
+    """r with fn applied to the path of every artifact (main, supplements, attempts)."""
+    arts = lambda xs: [a.model_copy(update={"path": fn(a.path)}) for a in xs]
+    return r.model_copy(update={"artifacts": arts(r.artifacts),
+                                "attempts": [t.model_copy(update={"artifacts": arts(t.artifacts)}) for t in r.attempts]})
+
+
+def store_retrievals(data: Path, results: list[RetrievalResult]) -> None:
+    """Appends retrieval states with the paths of files inside the project relative to the
+    project folder, so the project can be moved or shared."""
+    root = data.parent.resolve()
+
+    def rel(p: str) -> str:
+        try:
+            return str(Path(p).resolve().relative_to(root))
+        except ValueError:
+            return p  # a file outside the project stays as it is
+    append(data / RETRIEVAL, [_paths(r, rel) for r in results])
+
+
 def retrievals(data: Path) -> dict[str, RetrievalResult]:
-    """Latest retrieval state per paper_id."""
-    return latest(load(data / RETRIEVAL, RetrievalResult), lambda r: r.paper_id)
+    """Latest retrieval state per paper_id, file paths as paths that can be opened."""
+    root = data.parent
+    return {k: _paths(r, lambda p: p if Path(p).is_absolute() else str(root / p))
+            for k, r in latest(load(data / RETRIEVAL, RetrievalResult), lambda r: r.paper_id).items()}
 
 
 def retrieve_fulltexts(data: Path, retrievers: list[Retriever], *, run_id: str,
@@ -94,13 +116,17 @@ def retrieve_fulltexts(data: Path, retrievers: list[Retriever], *, run_id: str,
     retrieval state yet."""
     have = retrievals(data)
     todo = [p for p in papers(data) if (paper_ids is None or p.paper_id in paper_ids) and p.paper_id not in have]
-    return save(data, retrieve(todo, retrievers, data / "files", run_id=run_id), RETRIEVAL)
+    result = retrieve(todo, retrievers, data / "files", run_id=run_id)
+    store_retrievals(data, result.outputs)
+    append(data / LEADS, result.leads)
+    log_failures(data, result.step, result.run_id, result.failures)
+    return result
 
 
 def upload(data: Path, paper_id: str, path: Path, *, run_id: str) -> RetrievalResult:
     prev = retrievals(data).get(paper_id)
     r = register_upload(paper_id, path, run_id, attempts=prev.attempts if prev else [])
-    append(data / RETRIEVAL, [r])
+    store_retrievals(data, [r])
     return r
 
 
@@ -109,7 +135,7 @@ def mark_unobtainable(data: Path, paper_id: str, *, run_id: str, reason: str = "
     r = mark_not_retrieved(retrievals(data)[paper_id], run_id)
     if reason:
         r.extensions.setdefault(PIPELINE, {})["reason"] = reason
-    append(data / RETRIEVAL, [r])
+    store_retrievals(data, [r])
     return r
 
 
@@ -118,10 +144,10 @@ def not_retrieved_reason(r: RetrievalResult) -> str:
 
 
 def parse_fulltexts(data: Path, parser: Parser, *, run_id: str) -> StepResult[Document]:
-    """Parses each retrieved main file once per parser version (a new upload or a new parser
-    version is parsed again)."""
+    """Parses each retrieved main file of a format the parser reads, once per parser version (a
+    new upload or a new parser version is parsed again)."""
     parsed = {(d.paper_id, d.source_sha256, d.parser, d.parser_version) for d in load(data / DOCUMENTS, Document)}
-    todo = [r for r in retrievals(data).values() if r.status == "retrieved"
+    todo = [r for r in retrievals(data).values() if r.status == "retrieved" and r.main.format in parser.formats
             and (r.paper_id, r.main.sha256, parser.name, parser.version) not in parsed]
     return save(data, parse(todo, parser, run_id=run_id), DOCUMENTS)
 
