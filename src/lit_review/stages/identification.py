@@ -15,17 +15,40 @@ from lit_review.core.project import Project, audit
 from lit_review.stages.base import Action, StageState
 
 
-def add_search(project: Project, importer: SearchImporter, path: Path, *, source: str, query: str,
-               run_at: date, search_round: int, run_id: str) -> SearchResult:
-    """A search run in a database's own interface, exported to a file (R3: strategy, date, count)."""
+def _check(project: Project, query: str, search_round: int) -> None:
     if not query.strip():
         raise ValueError("the search strategy (query) is required (PRISMA 2020 item 7)")
     rounds = {prep.search_round(r) for r in prep.searches(project.data)}
     if rounds and search_round > max(rounds) + 1:
         raise ValueError(f"search round {search_round} follows round {max(rounds)}; add round {max(rounds) + 1} first")
+
+
+def add_search(project: Project, importer: SearchImporter, path: Path, *, source: str, query: str,
+               run_at: date, search_round: int, run_id: str, other: str | None = None) -> SearchResult:
+    """A search run in a database's own interface, exported to a file (R3: strategy, date,
+    count); other: records found another way (citation searching, websites, ...): the query
+    says how."""
+    _check(project, query, search_round)
     r = prep.import_search(project.data, importer, path, source, query, run_at, run_id=run_id,
-                           search_round=search_round)
-    audit(project, "search add", source=source, round=search_round, records=len(r.papers), file=str(path))
+                           search_round=search_round, other=other)
+    audit(project, "search add", source=source, round=search_round, records=len(r.papers), file=str(path),
+          other=other)
+    return r
+
+
+def run_search(project: Project, make, *, query: str, max_results: int, search_round: int, run_id: str,
+               date_from: date | None = None, date_to: date | None = None) -> SearchResult:
+    """A search through a database's API (make: raw_dir -> Searcher); the raw responses go to
+    data/searches/<run_id>/."""
+    _check(project, query, search_round)
+    searcher = make(project.data / "searches" / run_id)
+    res = prep.run_search(project.data, searcher, query, max_results, run_id=run_id, date_from=date_from,
+                          date_to=date_to, search_round=search_round)
+    if res.failures:
+        raise ValueError(f"{searcher.source}: {res.failures[0].message}")
+    (r,) = res.outputs
+    audit(project, "search run", source=searcher.source, round=search_round, hits=r.run.n_results,
+          records=len(r.papers), raw=project.rel(project.data / "searches" / run_id))
     return r
 
 

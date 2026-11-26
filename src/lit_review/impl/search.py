@@ -187,9 +187,30 @@ def _bib_paper(r: dict[str, list[str]], source: str) -> Paper:
                   first("journal", "booktitle"), {"arxiv": arxiv})
 
 
+CSV_COLUMNS = ["title", "authors", "year", "journal", "doi", "pmid", "abstract", "id"]
+
+
+def _csv_records(text: str) -> list[dict[str, list[str]]]:
+    """A table any source can be put into: a header row with title (required) and any of
+    authors (separated by ';'), year, journal, doi, pmid, abstract, id; other columns ignored,
+    header names in any case."""
+    import csv
+    rows = list(csv.DictReader(text.lstrip("\ufeff").splitlines()))
+    if not rows or "title" not in {k.strip().lower() for k in rows[0] if k}:
+        raise ValueError(f"a CSV export needs a header row with a title column (and any of {', '.join(CSV_COLUMNS[1:])})")
+    return [{k.strip().lower(): [(v or "").strip()] for k, v in r.items() if k} for r in rows]
+
+
+def _csv_paper(r: dict[str, list[str]], source: str) -> Paper:
+    get = lambda k: r.get(k, [""])[0]
+    return _paper(source, get("title"), get("abstract"), [a for a in get("authors").split(";") if a.strip()],
+                  get("doi"), get("pmid"), "", _year(get("year")), get("journal"),
+                  {"arxiv": _arxiv_id(get("id")) if "arxiv" in get("id").lower() else ""})
+
+
 FORMATS = {"ris": (_ris_records, _ris_paper), "medline": (_medline_records, _medline_paper),
-           "bibtex": (_bib_records, _bib_paper)}
-_EXTENSIONS = {".ris": "ris", ".nbib": "medline", ".bib": "bibtex"}
+           "bibtex": (_bib_records, _bib_paper), "csv": (_csv_records, _csv_paper)}
+_EXTENSIONS = {".ris": "ris", ".nbib": "medline", ".bib": "bibtex", ".csv": "csv"}
 
 
 def detect_format(path: Path, text: str) -> str:
@@ -203,13 +224,13 @@ def detect_format(path: Path, text: str) -> str:
         return "ris"
     if head.startswith("@"):
         return "bibtex"
-    raise ValueError(f"{path}: not a RIS, MEDLINE or BibTeX export")
+    raise ValueError(f"{path}: not a RIS, MEDLINE, BibTeX or CSV export")
 
 
 class ExportImporter:
     """A search exported from a database's own interface; the format is picked per file."""
 
-    format = "ris|medline|bibtex"
+    format = "ris|medline|bibtex|csv"
 
     def load(self, path: Path, source: str, query: str, run_at: date, run_id: str) -> SearchResult:
         text = Path(path).read_text(encoding="utf-8-sig")

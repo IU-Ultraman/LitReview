@@ -107,11 +107,12 @@ def protocol_page(project: Project):
 
 def identification_page(project: Project):
     ss = prep.searches(project.data)
-    rows = [[prep.search_round(r), r.run.source, str(r.run.run_at)[:10], r.run.query, n(len(r.papers))]
-            for r in sorted(ss, key=lambda r: (prep.search_round(r), r.run.source))]
+    rows = [[prep.search_round(r), r.run.source, prep.how_found(r), str(r.run.run_at)[:10], r.run.query,
+             n(r.run.n_results), n(len(r.papers))] for r in sorted(ss, key=lambda r: (prep.search_round(r), r.run.source))]
     c = identification.counts(project)
     totals = [[r, n(x["identified"]), n(x["identified"] - x["unique"]), n(x["unique"])] for r, x in c.items()]
-    body = "<h2>Searches</h2>" + table(["Round", "Database", "Run", "Search strategy", "Records"], rows, {4})
+    body = "<h2>Searches</h2>" + table(["Round", "Source", "How", "Run", "Search strategy", "Hits", "Records"], rows,
+                                        {5, 6})
     body += "<h2>Deduplication</h2>" + table(["Round", "Records", "Duplicates", "New unique records"], totals, {1, 2, 3})
     dates = {}
     for r in ss:
@@ -119,7 +120,14 @@ def identification_page(project: Project):
     text = "; ".join(f"round {r}: {_and(sorted({x.run.source for x in ss if prep.search_round(x) == r}))}, "
                      f"run {_and(sorted(d))}, {n(c[r]['identified'])} records, {n(c[r]['unique'])} new after deduplication"
                      for r, d in sorted(dates.items()))
-    return "identification.html", "Identification", body + methods(f"Searches by round — {text}." if text else "No searches.")
+    api = sorted({r.run.source for r in ss if prep.how_found(r) == "API"})
+    others = sorted({prep.other_method(r) for r in ss if prep.other_method(r)})
+    text = f"Searches by round — {text}." if text else "No searches."
+    if api:
+        text += f" {_and(api)} {'was' if len(api) == 1 else 'were'} searched through {'its' if len(api) == 1 else 'their'} API."
+    if others:
+        text += f" Further records were identified by {_and(others)}, counted apart in the flow diagram."
+    return "identification.html", "Identification", body + methods(text)
 
 
 def retrieval_page(project: Project):
@@ -375,6 +383,184 @@ def extraction_page(project: Project):
     return "extraction.html", "Data extraction", body + methods(text)
 
 
+def synthesis_page(project: Project):
+    from lit_review import synthesis as sy
+    from lit_review.stages import extraction as ex
+    title = "Results: included sources and charted data"
+    if ex.form(project) is None or not ex.population(project):
+        return "synthesis.html", title, "<p class=note>No included sources with a confirmed form yet.</p>"
+    ss = sy.summaries(project)
+    awaiting = max((s.awaiting for s in ss), default=0)
+    head, rows = sy.characteristics(project)
+    body = kpis([("sources included", n(len(rows))), ("fields charted", n(len(ss))),
+                 ("sources with a value awaiting a person", n(sum(1 for r in sy.values(project).values()
+                                                                   if any(v is sy.AWAITING for v in r.values()))))])
+    if awaiting:
+        body += "<p class=warn>Not final: some values still wait for a person; they are counted as awaiting.</p>"
+    from lit_review.reports import figures
+    charts = dict(figures.synthesis(project))
+    body += "<h2>Sources by year of publication</h2>" + table(["Year", "Sources"], [[y, n(k)] for y, k in sy.years(project)],
+                                                             {1})
+    if "sources-by-year" in charts:
+        body += figures.inline_svg(charts.pop("sources-by-year"))
+    body += ("<h2>Characteristics of the included sources (PRISMA-ScR items 18, 20)</h2>"
+             "<p class=note>All fields: results/10-synthesis/characteristics.csv (<code>litreview export</code>); "
+             "the fields shown here are set in review.toml, [synthesis] characteristics.</p>")
+    shown = project.config.synthesis.characteristics
+    if shown:
+        head, rows = sy.characteristics(project, shown)
+    else:
+        head, rows = head[:8], [r[:8] for r in rows]
+    body += table(head[1:], [r[1:] for r in rows])
+    body += "<h2>Charted data, field by field (PRISMA-ScR item 21)</h2>"
+    for s in ss:
+        if s.counts:
+            body += (f"<h3>{esc(s.field)} <span class=muted>({esc(s.type)})</span></h3><p class=note>{esc(s.description)}"
+                     f"{' A source may have several values.' if s.type == 'list' else ''}</p>")
+            body += table(["Value", "Sources", f"% of {n(s.final)}"],
+                          [[v, n(k), pct(k / s.final)] for v, k in s.counts]
+                          + [["not reported", n(s.final - s.reported), pct((s.final - s.reported) / s.final)]]
+                          + ([["awaiting a person", n(s.awaiting), ""]] if s.awaiting else []), {1, 2})
+            if (fig := charts.pop(f"field-{s.field}", None)) is not None:
+                body += figures.inline_svg(fig)
+    nums = [s for s in ss if s.stats]
+    fmt = lambda x: f"{x:,.0f}" if float(x).is_integer() else f"{x:,.2f}"
+    if nums:
+        body += "<h3>Numeric fields</h3>" + table(
+            ["Field", "Reported", "Median", "IQR", "Range"],
+            [[s.field, f"{n(s.reported)} of {n(s.final)}", fmt(s.stats["median"]),
+              f"{fmt(s.stats['q1'])}–{fmt(s.stats['q3'])}", f"{fmt(s.stats['min'])}–{fmt(s.stats['max'])}"]
+             for s in nums], {1, 2, 3, 4})
+    rest = [s for s in ss if not s.counts and not s.stats]
+    if rest:
+        body += "<h3>Other fields: reported or not</h3>" + table(
+            ["Field", "Type", "Reported", "Not reported", "Awaiting"],
+            [[s.field, s.type, n(s.reported), n(s.final - s.reported), n(s.awaiting)] for s in rest], {2, 3, 4})
+    return "synthesis.html", title, body + methods(sy.results_text(project), "Results")
+
+
+def appraisal_page(project: Project):
+    from lit_review.stages.appraisal import AppraisalStage, tool
+    title = "Critical appraisal"
+    st = AppraisalStage()
+    if (ready := st.ready(project)) is not None:
+        return "appraisal.html", title, f"<p class=note>{esc(ready.message)}</p>"
+    ds, tab = tool(project), st.table(project)
+    papers = {p.paper_id: p for p in prep.papers(project.data)}
+    done = [r for r in tab.values() if r["overall"] is not None]
+    body = kpis([("studies", n(len(tab))), ("domains", n(len(ds))), ("appraised (every domain final)", n(len(done)))])
+    if len(done) < len(tab):
+        body += "<p class=warn>Not final: some judgements still wait for a reviewer or the adjudicator.</p>"
+    worst = lambda v, d: "" if v is None else ("ok" if v == d.judgements[0] else "bad" if v == d.judgements[-1] else "warn")
+    rows = []
+    for pid, r in tab.items():
+        p = papers[pid]
+        cells = [Raw(f'<span class="{worst(r[d.name], d)}">{esc(r[d.name] or "…")}</span>') for d in ds]
+        ov = r["overall"]
+        rank = max(((d.judgements.index(ov) / (len(d.judgements) - 1)) for d in ds if ov in d.judgements), default=0)
+        klass = "" if ov is None else "ok" if rank == 0 else "bad" if rank == 1 else "warn"
+        rows.append([f"{(p.authors or [''])[0]} {p.year or ''}".strip(), *cells,
+                     Raw(f'<span class="{klass}">{esc(ov or "…")}</span>')])
+    body += "<h2>Judgements by study and domain</h2>" + table(["Study", *[d.name for d in ds], "Overall"], rows)
+    body += "<h2>Judgements by domain</h2>" + table(
+        ["Domain", *ds[0].judgements, "awaiting"] if len({d.judgements for d in ds}) == 1 else ["Domain", "Judgements"],
+        [[d.name, *(n(sum(r[d.name] == j for r in tab.values())) for j in d.judgements),
+          n(sum(r[d.name] is None for r in tab.values()))] for d in ds] if len({d.judgements for d in ds}) == 1
+        else [[d.name, "; ".join(f"{j}: {sum(r[d.name] == j for r in tab.values())}" for j in d.judgements)]
+              for d in ds])
+    name = project.config.stages.appraisal.tool or "the appraisal tool"
+    text = (f"Two reviewers independently appraised each included study ({n(len(tab))}) with {name}, "
+            f"covering {len(ds)} domains ({_and([d.name for d in ds])}); disagreements were resolved by a third "
+            f"reviewer. The overall judgement of a study was its worst domain judgement.")
+    return "appraisal.html", title, body + methods(text)
+
+
+def _forest(a) -> str:
+    """A forest plot (inline SVG) of one outcome's studies and the random-effects estimate."""
+    from lit_review import meta
+    m, es, p = a.outcome.measure, a.effects, a.pooled
+    rows = [(e.study, e.y, e.y - meta.Z95 * e.v ** 0.5, e.y + meta.Z95 * e.v ** 0.5) for e in es]
+    lo = min(r[2] for r in rows + [("", 0, p.random[1], 0)])
+    hi = max(r[3] for r in rows + [("", 0, 0, p.random[2])])
+    lo, hi = min(lo, 0.0), max(hi, 0.0)
+    w, left, right, row_h = 760, 230, 200, 22
+    x = lambda v: left + (v - lo) / ((hi - lo) or 1) * (w - left - right)
+    h = row_h * (len(rows) + 3)
+    out = [f'<svg viewBox="0 0 {w} {h}" width="100%" role="img" aria-label="Forest plot of {esc(a.outcome.name)}">',
+           (f'<line x1="{x(0):.1f}" y1="0" x2="{x(0):.1f}" y2="{h - row_h:.1f}" stroke="currentColor" '
+           'stroke-dasharray="3 3"/>')]
+    fmt = lambda v: f"{meta.back(m, v):.2f}"
+    for i, (sid, y, l, u) in enumerate(rows):
+        cy = row_h * (i + 1)
+        out += [f'<text x="4" y="{cy + 4}" font-size="12">{esc(sid[:32])}</text>',
+                f'<line x1="{x(l):.1f}" y1="{cy}" x2="{x(u):.1f}" y2="{cy}" stroke="currentColor"/>',
+                f'<rect x="{x(y) - 3:.1f}" y="{cy - 3}" width="6" height="6" fill="currentColor"/>',
+                (f'<text x="{w - right + 10}" y="{cy + 4}" font-size="12">{fmt(y)} [{fmt(l)}, {fmt(u)}]  '
+                f'{p.weights[i]:.1f}%</text>')]
+    cy = row_h * (len(rows) + 1.5)
+    e, l, u = p.random
+    out += [f'<text x="4" y="{cy + 4}" font-size="12" font-weight="600">Random effects (DL)</text>',
+            (f'<polygon points="{x(l):.1f},{cy} {x(e):.1f},{cy - 6} {x(u):.1f},{cy} {x(e):.1f},{cy + 6}" '
+            'fill="currentColor"/>'),
+            (f'<text x="{w - right + 10}" y="{cy + 4}" font-size="12" font-weight="600">{fmt(e)} [{fmt(l)}, {fmt(u)}]'
+            '</text>'), "</svg>"]
+    return "".join(out)
+
+
+def meta_page(project: Project):
+    from lit_review import meta
+    from lit_review.stages.effects import GRADE_DOWN, CertaintyStage, analyses
+    title = "Meta-analysis and certainty of evidence"
+    if (ready := CertaintyStage().ready(project)) is not None:
+        return "meta-analysis.html", title, f"<p class=note>{esc(ready.message)}</p>"
+    an = analyses(project)
+    body = kpis([("outcomes", n(len(an))), ("pooled", n(sum(a.pooled is not None for a in an))),
+                 ("with a GRADE rating", n(sum(a.certainty is not None for a in an)))])
+    if any(a.awaiting for a in an) or any(a.certainty is None for a in an):
+        body += "<p class=warn>Not final: some effect data or GRADE judgements still wait for a person.</p>"
+    sof = []
+    for a in an:
+        m, p = a.outcome.measure, a.pooled
+        eff = (f"{meta.back(m, p.random[0]):.2f} [{meta.back(m, p.random[1]):.2f}, {meta.back(m, p.random[2]):.2f}]"
+               if p else (f"{meta.back(m, a.effects[0].y):.2f} (one study)" if a.effects else "—"))
+        sof.append([a.outcome.name, m, n(len(a.effects)), n(sum(e.n or 0 for e in a.effects)), eff,
+                    pct(p.i2) if p else "—", a.certainty or "awaiting"])
+    body += "<h2>Summary of findings</h2>" + table(
+        ["Outcome", "Measure", "Studies", "Participants", "Effect (random effects, 95% CI)", "I²", "Certainty (GRADE)"],
+        sof, {2, 3, 5})
+    for a in an:
+        o, p = a.outcome, a.pooled
+        body += f"<h2>{esc(o.name)} <span class=muted>({esc(o.measure)}, {esc(o.design)})</span></h2>"
+        body += f"<p class=note>{esc(o.description)}</p>"
+        if p:
+            body += _forest(a)
+            body += table(["Model", "Estimate (95% CI)", "Heterogeneity"],
+                          [["Fixed effect", (f"{meta.back(o.measure, p.fixed[0]):.3f} "
+                            f"[{meta.back(o.measure, p.fixed[1]):.3f}, {meta.back(o.measure, p.fixed[2]):.3f}]"), ""],
+                           ["Random effects (DerSimonian-Laird)",
+                            (f"{meta.back(o.measure, p.random[0]):.3f} [{meta.back(o.measure, p.random[1]):.3f}, "
+                            f"{meta.back(o.measure, p.random[2]):.3f}], p = {p.p_random:.3g}"),
+                            f"Q = {p.q:.2f} (df {p.k - 1}, p = {p.p_q:.3g}); τ² = {p.tau2:.4f}; I² = {pct(p.i2)}"]])
+            body += (f"<p>Egger's test: intercept {a.egger[0]:.2f}, p = {a.egger[1]:.3g}.</p>" if a.egger else
+                     "<p class=note>Egger's test needs at least 10 studies.</p>")
+        else:
+            body += f"<p class=note>{len(a.effects)} study with data: no pooling (needs at least two).</p>"
+        notes = [f"not reported by {len(a.not_reported)}" if a.not_reported else "",
+                 f"data awaiting a person for {len(a.awaiting)}" if a.awaiting else "",
+                 "; ".join(f"{k}: {v}" for k, v in a.problems.items())]
+        if any(notes):
+            body += "<p class=note>" + esc("; ".join(x for x in notes if x)) + "</p>"
+        if a.grade:
+            body += table(["GRADE domain", "Judgement"], [[k, v] for k, v in a.grade.items()])
+    text = ("Effect data were charted by two reviewers independently, with disagreements resolved by a third. "
+            "Studies were pooled by inverse-variance random-effects meta-analysis (DerSimonian-Laird); ratio "
+            "measures were analysed on the log scale. Heterogeneity was assessed with Q, tau² and I². Small-study "
+            "effects were assessed with Egger's test where at least ten studies were pooled. The certainty of the "
+            "evidence for each outcome was rated with GRADE (" + ", ".join(k for k, _ in GRADE_DOWN) + ") by two "
+            "reviewers independently.")
+    return "meta-analysis.html", title, body + methods(text)
+
+
 def builders(project: Project) -> dict:
     out = {"status": status_page, "prisma": prisma_page, "protocol": protocol_page,
            "identification": identification_page, "retrieval": retrieval_page}
@@ -383,6 +569,9 @@ def builders(project: Project) -> dict:
         out[f"{st}-validation"] = lambda p, st=st: validation_page(p, st)
         out[f"{st}-screening"] = lambda p, st=st: screening_page(p, st)
     out["extraction"] = extraction_page
+    out["appraisal"] = appraisal_page
+    out["synthesis"] = synthesis_page
+    out["meta-analysis"] = meta_page
     return out
 
 

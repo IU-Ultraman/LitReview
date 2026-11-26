@@ -240,7 +240,7 @@ def test_review_with_ai_as_second_reviewer(root, capsys):
 
     ok(root, "report")
     from lit_review.reports import builders, prisma
-    assert len(list((root / "reports").glob("*.html"))) == len(builders(Project.open(root))) == 12
+    assert len(list((root / "reports").glob("*.html"))) == len(builders(Project.open(root))) == 15
     f = prisma.flow(Project.open(root))
     total = lambda c: sum(c.values())
     included = cl.with_label(data, "fulltext-screening", "include")
@@ -255,6 +255,108 @@ def test_review_with_ai_as_second_reviewer(root, capsys):
     out = capsys.readouterr().out
     assert "next: nothing to do" in out
     assert "R4 stages.abstract.calibration.round_size = 8 (default 25)" in out  # smaller than JBI's 25
+
+    systematic(root, capsys)
+
+
+def fill_value(root: Path, sheet: Path, answer) -> Path:
+    """answer(row) -> value (None: leave the row empty); writes the filled copy to sheets/inbox."""
+    rows = list(csv.DictReader(sheet.open(encoding="utf-8")))
+    for r in rows:
+        r["value"] = answer(r) or ""
+    out = root / "sheets" / "inbox" / sheet.name
+    with out.open("w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, rows[0].keys())
+        w.writeheader()
+        w.writerows(rows)
+    return out
+
+
+TOOL = """| Domain | Question | Judgements |
+| --- | --- | --- |
+| D1 Selection | Bias in the selection of participants? | low \\| some concerns \\| high |
+| D2 Measurement | Bias in measurement of the outcome? | low \\| some concerns \\| high |
+"""
+OUTCOMES = """| Outcome | Measure | Design | Description |
+| --- | --- | --- | --- |
+| response | RR | rct | Response at 12 weeks |
+| score | MD | observational | Symptom score at 12 weeks |
+"""
+
+
+def systematic(root: Path, capsys) -> None:
+    """The same review as a systematic review: appraisal, effect data, meta-analysis, GRADE."""
+    from lit_review.stages.appraisal import AppraisalStage
+    from lit_review.stages.effects import analyses
+    (root / "review.toml").write_text(SETTINGS.replace("[review]\n", '[review]\ntype = "systematic"\n'))
+    assert stage_state(root, "appraisal").actions[0].command == "litreview appraise export"
+    assert cli(root, "appraise", "export") == 1  # writes the RoB 2 template first
+    assert "RoB 2" in (root / "protocol" / "appraisal_tool.md").read_text()
+    (root / "protocol" / "appraisal_tool.md").write_text(TOOL)
+
+    # appraisal: Ann and Ben agree except on one study's D2; the adjudicator decides it
+    before = outbox(root)
+    ok(root, "appraise", "export")
+    ann, ben = new_sheets(root, before)
+    pids = sorted({r["paper_id"] for r in csv.DictReader(ann.open())})
+    judge = lambda r: "high" if r["paper_id"] == pids[0] and r["target_id"] == "D2 Measurement" else "low"
+    ok(root, "import", str(fill_value(root, ann, judge)),
+       str(fill_value(root, ben, lambda r: "some concerns" if (r["paper_id"], r["target_id"]) == (pids[0], "D2 Measurement")
+                      else judge(r))))
+    st = stage_state(root, "appraisal")
+    assert [a.command for a in st.actions] == ["litreview appraise adjudicate"], st
+    before = outbox(root)
+    ok(root, "appraise", "adjudicate")
+    (adj,) = new_sheets(root, before)
+    ok(root, "import", str(fill_value(root, adj, lambda r: "some concerns")))
+    assert stage_state(root, "appraisal").status == "done"
+    tab = AppraisalStage().table(Project.open(root))
+    assert tab[pids[0]] == {"D1 Selection": "low", "D2 Measurement": "some concerns", "overall": "some concerns"}
+    assert all(r["overall"] == "low" for p, r in tab.items() if p != pids[0])
+
+    # effect data: both reviewers chart the same numbers; one study does not report the score
+    (root / "protocol" / "outcomes.md").write_text(OUTCOMES)
+    nums = {pid: i for i, pid in enumerate(pids)}
+
+    def data(r):
+        i, (outcome, col) = nums[r["paper_id"]], r["target_id"].split(":")
+        if outcome == "score":
+            return "NR" if i == 0 else {"mean_int": 10 + i % 3, "sd_int": 2, "n_int": 30, "mean_ctl": 11,
+                                        "sd_ctl": 2.5, "n_ctl": 30}[col]
+        return {"events_int": i % 5 + 2, "total_int": 50, "events_ctl": i % 7 + 5, "total_ctl": 50}[col]
+    before = outbox(root)
+    ok(root, "effects", "export")
+    ok(root, "import", *[str(fill_value(root, s, lambda r: str(data(r)))) for s in new_sheets(root, before)])
+    assert stage_state(root, "effects").status == "done"
+
+    # GRADE: both outcomes downgraded once (imprecision); the observational one also upgraded once
+    before = outbox(root)
+    ok(root, "certainty", "export")
+    grade = lambda r: {"imprecision": "serious", "large_effect": "large", "dose_response": "no",
+                       "confounding": "no"}.get(r["target_id"], "not serious")
+    ok(root, "import", *[str(fill_value(root, s, grade)) for s in new_sheets(root, before)])
+    an = {a.outcome.name: a for a in analyses(Project.open(root))}
+    assert (len(an["response"].effects), len(an["score"].effects)) == (len(pids), len(pids) - 1)
+    assert an["score"].not_reported == [pids[0]]
+    assert (an["response"].certainty, an["score"].certainty) == ("moderate", "low")  # high-1; low-1+1
+    assert an["response"].pooled.k == len(pids) and 0 <= an["response"].pooled.i2 <= 1
+
+    ok(root, "report")
+    html = (root / "reports" / "meta-analysis.html").read_text()
+    assert "Summary of findings" in html and "<svg" in html
+    assert "Two reviewers independently appraised" in (root / "reports" / "appraisal.html").read_text()
+    ok(root, "export")
+    for f in ("11-appraisal/table.csv", "12-meta-analysis/summary_of_findings.csv",
+              "12-meta-analysis/study_effects.csv", "12-meta-analysis/grade.csv"):
+        assert (root / "results" / f).exists(), f
+    for st in ("appraisal", "effects", "certainty"):
+        assert stage_state(root, st).status == "done", st
+    figs = root / "results" / "figures"
+    for name in ("prisma-flow", "sources-by-year", "field-setting", "appraisal-traffic-light", "appraisal-summary",
+                 "forest-response", "forest-score"):
+        for fmt in ("pdf", "png", "svg"):
+            assert (figs / f"{name}.{fmt}").stat().st_size > 1000, f"{name}.{fmt}"
+    assert (figs / "funnel-response.png").exists() == (len(pids) >= 10)
 
 
 FORM = """| Field | Type | Description |
@@ -336,6 +438,19 @@ def extract(root: Path, capsys) -> None:
     assert len(list(csv.DictReader((res / "06-extraction/5-final_values.csv").open()))) == \
         len(table) * len(extraction.form(p).fields)
     assert "NOT FINAL" not in (res / "README.md").read_text()
+
+    # results: characteristics table and summary of the charted data (PRISMA-ScR 18, 20, 21)
+    from lit_review import synthesis as sy
+    chars = list(csv.DictReader((res / "10-synthesis/characteristics.csv").open()))
+    assert len(chars) == len(table) and {"first_author", "year", "sample_size", "setting"} <= set(chars[0])
+    summary = {(r["field"], r["value"]): int(r["sources"]) for r in csv.DictReader((res / "10-synthesis/summary.csv").open())}
+    biobank = sum(t["setting"] == "biobank" for t in table)
+    assert summary[("setting", "biobank")] == biobank and summary[("setting", "not reported")] == len(table) - biobank
+    (size,) = list(csv.DictReader((res / "10-synthesis/numbers.csv").open()))
+    sizes = sorted(float(t["sample_size"]) for t in table)
+    assert (float(size["min"]), float(size["max"]), int(size["reported"])) == (sizes[0], sizes[-1], len(sizes))
+    assert sy.results_text(p).startswith(f"{len(table)} sources of evidence were included")
+    assert "Characteristics of the included sources" in (root / "reports" / "synthesis.html").read_text()
 
 
 def test_failed_gate_blocks_the_run_unless_forced(root, capsys):

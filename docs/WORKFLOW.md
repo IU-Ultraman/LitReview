@@ -210,7 +210,9 @@ litreview form confirm                     protocol/extraction_form.md; a change
 litreview extract pilot new|run-ai | run [--force] | export | adjudicate
 litreview report [<name>...]
 litreview export                           results/: every step as CSV, start to end
-# to come: appraise ...
+litreview appraise export|adjudicate       critical appraisal, two reviewers per study and domain
+litreview effects export|adjudicate        systematic: effect data, two reviewers
+litreview certainty export|adjudicate      systematic: GRADE per outcome, two reviewers
 ```
 
 `--force` runs a step whose gate has not passed; it is logged and shown as a deviation. The
@@ -334,7 +336,9 @@ Each step ends with passing tests.
 4. **Done.** `core/policy.py` and the full run with the three policies and adjudication.
 5. **Done.** `stages/identification.py` with rounds; `stages/retrieval.py` with reasons.
 6. **Done.** `stages/extraction.py` (form, pilot, run, verification, adjudication) and
-   `extraction.html`. To do: `stages/appraisal.py`.
+   `extraction.html`; `stages/appraisal.py` (any tool as a table, two reviewers, overall = worst
+   domain) and `appraisal.html`; for systematic reviews `stages/effects.py` and `meta.py` (effect
+   data, DerSimonian-Laird random effects, I², Egger, GRADE) and `meta-analysis.html`.
 7. **Done.** Reports and the PRISMA diagram (`litreview report`, `src/lit_review/reports/`).
 8. **Done.** Importer and regression tests (§9), including the extraction.
 9. **Done.** Built-in implementations (`src/lit_review/impl/`): RIS / MEDLINE / BibTeX import and
@@ -343,8 +347,8 @@ Each step ends with passing tests.
    HTML parsers (25 of 25 sampled 2026 PDFs parse), the dual-model classifier and extractor with
    a judge (tested with scripted LLM replies; not yet run on a real model).
 
-Not done: database searches through APIs, appraisal, a real-model run of the classifier and
-extractor.
+Not done: database searches through APIs, a real-model run of the classifier and extractor,
+network meta-analysis, subgroup analysis and meta-regression.
 
 ## 11. Sources
 

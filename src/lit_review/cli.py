@@ -52,9 +52,23 @@ def cmd_protocol(a, p):
 
 
 def cmd_search(a, p):
+    if a.action == "run":
+        found = implementation(p.config, "searchers")
+        if a.source not in found:
+            raise ValueError(f"search run --source: one of {', '.join(found)} (other databases: export, then "
+                             "litreview search add)")
+        r = identification.run_search(p, found[a.source], query=a.query, max_results=a.max, search_round=a.round,
+                                      run_id=_run_id("search"), date_from=date.fromisoformat(a.date_from)
+                                      if a.date_from else None,
+                                      date_to=date.fromisoformat(a.date_to) if a.date_to else None)
+        print(f"round {a.round}, {r.run.source}: {r.run.n_results:,} hits, {len(r.papers):,} records; "
+              "next: litreview dedup")
+        return
+    if not a.file or not a.date:
+        raise ValueError("search add needs the export file and --date (when the search ran)")
     r = identification.add_search(p, implementation(p.config, "search_importer"), Path(a.file), source=a.source,
                                   query=a.query, run_at=date.fromisoformat(a.date), search_round=a.round,
-                                  run_id=_run_id("search"))
+                                  run_id=_run_id("search"), other=a.other)
     print(f"round {a.round}, {a.source}: {len(r.papers):,} records; next: litreview dedup")
 
 
@@ -108,10 +122,28 @@ def cmd_adjudicate(a, p):
     print(f"adjudication sheet: {p.rel(path)}" if path else "nothing to adjudicate")
 
 
+def _judged(stage: str):
+    from lit_review.stages.appraisal import AppraisalStage
+    from lit_review.stages.effects import CertaintyStage, EffectsStage
+    return {"appraisal": AppraisalStage, "appraise": AppraisalStage, "effects": EffectsStage,
+            "certainty": CertaintyStage}[stage]()
+
+
+def cmd_judged(a, p):
+    s = _judged(a.command)
+    if a.action == "export":
+        print("sheets (one per reviewer, blind):\n" + _paths(s.export(p), p))
+    else:
+        path = s.adjudicate(p)
+        print(f"adjudication sheet: {p.rel(path)}" if path else "nothing to adjudicate")
+
+
 def cmd_import(a, p):
     for f in a.files:
         record, rows = sheets.read(p, Path(f))
-        if record.stage == "extraction":
+        if record.stage in sheets.JUDGED:
+            n = _judged(record.stage).import_rows(p, record, rows)
+        elif record.stage == "extraction":
             n = extraction.import_rows(p, record, rows)
         else:
             n = ScreeningStage(record.stage).import_rows(p, record, rows)
@@ -195,13 +227,18 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--reason")
     s.set_defaults(func=cmd_protocol)
 
-    s = sub.add_parser("search", help="add a database export to a search round")
-    s.add_argument("action", choices=["add"])
-    s.add_argument("file")
+    s = sub.add_parser("search", help="add: import a database export; run: search a database through its API")
+    s.add_argument("action", choices=["add", "run"])
+    s.add_argument("file", nargs="?", help="add: the export (RIS, PubMed MEDLINE, BibTeX or CSV)")
     s.add_argument("--round", type=int, required=True)
-    s.add_argument("--source", required=True, help="database, e.g. pubmed, embase")
+    s.add_argument("--source", required=True, help="add: the database, e.g. Embase; run: pubmed, europepmc or arxiv")
     s.add_argument("--query", required=True, help="the search strategy exactly as run")
-    s.add_argument("--date", required=True, help="when the search ran, YYYY-MM-DD")
+    s.add_argument("--date", help="add: when the search ran, YYYY-MM-DD")
+    s.add_argument("--other", help="add: records found another way than a database search, e.g. citation-searching, "
+                   "websites, organisations, experts (counted apart in the PRISMA flow diagram)")
+    s.add_argument("--from", dest="date_from", help="run: publication date from, YYYY-MM-DD")
+    s.add_argument("--to", dest="date_to", help="run: publication date to, YYYY-MM-DD")
+    s.add_argument("--max", type=int, default=10_000, help="run: refuse a query with more hits (default 10000)")
     s.set_defaults(func=cmd_search)
     sub.add_parser("dedup", help="deduplicate all search rounds").set_defaults(func=cmd_dedup)
 
@@ -242,6 +279,13 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("what", nargs="?", choices=["new", "run-ai"], help="pilot: new (draw a round) or run-ai")
     s.add_argument("--force", action="store_true", help="run without a passed pilot (reported as a deviation)")
     s.set_defaults(func=cmd_extract)
+
+    for name, what in (("appraise", "critical appraisal: two reviewers per study and domain (protocol/appraisal_tool.md)"),
+                       ("effects", "systematic reviews: effect data per study and outcome (protocol/outcomes.md)"),
+                       ("certainty", "systematic reviews: GRADE certainty per outcome")):
+        s = sub.add_parser(name, help=what)
+        s.add_argument("action", choices=["export", "adjudicate"])
+        s.set_defaults(func=cmd_judged)
 
     s = sub.add_parser("report", help="write the HTML reports and the PRISMA diagram to reports/")
     s.add_argument("which", nargs="*", help="e.g. prisma status abstract-calibration (default: all)")

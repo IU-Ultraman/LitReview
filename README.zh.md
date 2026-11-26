@@ -8,7 +8,7 @@
 
 English: [README.md](README.md)。设计和每条规则的依据：[docs/WORKFLOW.zh.md](docs/WORKFLOW.zh.md)。Python 函数说明：[docs/API.md](docs/API.md)。
 
-**现状（2026-11-21）。** 已完成：方案、分轮检索（RIS、PubMed MEDLINE、BibTeX 导入和去重）、摘要和全文筛选（校准、验证、三种人工策略、裁决）、全文获取（Europe PMC 开放获取、手动上传）和解析（PDF、JATS XML、HTML）、数据提取（表单、试提取、AI 提取、逐条人工核对）、`status` / `next` 命令、HTML 报告和 PRISMA 流程图，以及 2026 Agentic AI 综述的导入。LLM 分类器和提取器（两个模型加一个裁判，通过 OpenRouter）只用模拟回复测试过，还没有接真实模型跑过。还没有：质量评价（系统综述需要）和通过 API 检索数据库。
+**现状（2026-11-21）。** 已完成：方案、分轮检索（RIS、PubMed MEDLINE、BibTeX 导入和去重）、摘要和全文筛选（校准、验证、三种人工策略、裁决）、全文获取（Europe PMC 开放获取、手动上传）和解析（PDF、JATS XML、HTML）、数据提取（表单、试提取、AI 提取、逐条人工核对）、`status` / `next` 命令、HTML 报告和 PRISMA 流程图，以及 2026 Agentic AI 综述的导入。LLM 分类器和提取器（两个模型加一个裁判，通过 OpenRouter）只用模拟回复测试过，还没有接真实模型跑过。另外已完成：结果表（研究特征表、汇总表）、质量评价，以及系统综述的效应数据、合并分析和 GRADE。还没有：通过 API 检索数据库。
 
 ## 安装
 
@@ -88,6 +88,7 @@ litreview protocol lock
 每个数据库的导出文件执行一次，最后对所有轮次一起去重：
 
 ```bash
+litreview search run --source pubmed --round 1 --query "<检索式>"       # 通过 API 检索：pubmed、europepmc、arxiv
 litreview search add pubmed.txt  --round 1 --source pubmed --query "<原样的检索式>" --date 2026-05-01
 litreview search add embase.ris  --round 1 --source embase --query "..." --date 2026-05-01
 litreview dedup
@@ -152,6 +153,11 @@ litreview fulltext parse
 ```bash
 litreview report                 # 所有报告写到 reports/；也可以只生成几份：litreview report prisma status
 litreview export                 # 整个过程从头到尾导出为 results/ 下的 CSV（每步一个文件夹）
+                                 # results/10-synthesis 和 reports/synthesis.html：研究特征表、汇总表
+                                 # results/figures：PRISMA 流程图、分布图、森林图（PDF、300 dpi PNG、SVG）
+litreview appraise export|adjudicate      # 质量评价（protocol/appraisal_tool.md），两位审稿人
+litreview effects export|adjudicate       # 系统综述：每篇研究每个结局的效应数据（protocol/outcomes.md）
+litreview certainty export|adjudicate     # 系统综述：每个结局的 GRADE；合并分析见 reports/meta-analysis.html
 ```
 
 每份报告是一个独立的 HTML 文件（用浏览器打开，可以直接发给合作者）：`status.html`、`prisma.html`（PRISMA 2020 / PRISMA-ScR 流程图，按检索轮次拆分）、`protocol.html`、`identification.html`、`retrieval.html`，以及每个筛选阶段的 `<stage>-calibration.html`、`<stage>-validation.html`、`<stage>-screening.html`。每份阶段报告最后有一段由数据生成、可以改写进论文 Methods 的文字。在所有阶段完成之前，流程图会标明"Not final"，并用灰色显示还在等待的记录。数据有任何变化后重新生成即可。
@@ -183,7 +189,7 @@ litreview extract adjudicate            # 改动交给裁决人确认，然后�
 | aim | text | 作者写的研究目的 |
 ```
 
-类型：`text`、`number`、`boolean`、`category: a \| b`、`list` 或 `list: a \| b`。两位审稿人之间的一致率和 AI 与两人共识的一致率都达到 80% 时试提取通过（`stages.extraction.pilot`）；自由文本字段只比较"有没有报告"。最终结果在 `data/extraction/table.csv`，每篇研究一行。质量评价还没做。
+类型：`text`、`number`、`boolean`、`category: a \| b`、`list` 或 `list: a \| b`。两位审稿人之间的一致率和 AI 与两人共识的一致率都达到 80% 时试提取通过（`stages.extraction.pilot`）；自由文本字段只比较"有没有报告"。最终结果在 `data/extraction/table.csv`，每篇研究一行。质量评价、合并分析和 GRADE 见 `docs/GUIDE.zh.md` 3.7 节。
 
 ## 填表
 

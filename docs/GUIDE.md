@@ -65,7 +65,9 @@ Model names come from LitKit's model registry. After changing the strategy or a 
 | 6 | Full-text retrieval | `fulltext retrieve`, `upload`, `unavailable`, `parse` | help find full texts | reports not retrieved, by reason |
 | 7 | Full-text calibration, validation, screening | as 3–5 with `fulltext` | cite the criterion of each exclusion | full-text exclusions, by reason |
 | 8 | Data extraction | `form confirm`, `extract ...` | pilot on 3 studies; check every AI record | data collection |
-| 9 | Writing up | `report` | check the Methods text | flow diagram, Methods |
+| 9 | Critical appraisal (systematic; optional for scoping) | `appraise export`, `appraise adjudicate` | appraise every study on every domain, blind | risk of bias (11) |
+| 10 | Meta-analysis, certainty (systematic) | `effects ...`, `certainty ...` | chart the effect data; rate GRADE | synthesis, certainty (12-15) |
+| 11 | Writing up | `report`, `export` | check the Methods and Results text | flow diagram, Methods, Results |
 
 Whenever unsure what to do next:
 
@@ -112,14 +114,38 @@ start again, and the amendment appears in the reports.
 
 ### 3.2 Searches
 
-Search each database on its own website and export as RIS (Embase, Web of Science, IEEE, ACM,
-arXiv), PubMed MEDLINE (.txt) or BibTeX. Import each file once, with the query copied
-**exactly**:
+**Through the API** (PubMed, Europe PMC, arXiv): LitReview searches the database itself, records
+the query, the date limits, the date it ran and the hit count, fetches every record (it refuses
+a query with more hits than `--max`, default 10,000), and keeps the raw responses in
+`data/searches/<run>/`:
 
 ```bash
-litreview search add exports/pubmed.txt --round 1 --source pubmed  --date 2027-01-10 --query '("AI agent"[tiab] OR ...)'
-litreview search add exports/embase.ris --round 1 --source embase  --date 2027-01-10 --query "..."
-litreview search add exports/wos.ris    --round 1 --source wos     --date 2027-01-10 --query "..."
+litreview search run --source pubmed    --round 1 --query '("AI agent"[tiab] OR ...) AND ...' --from 2023-01-01
+litreview search run --source europepmc --round 1 --query '...'
+litreview search run --source arxiv     --round 1 --query 'abs:"AI agent" AND ...'
+```
+
+For PubMed, put `NCBI_EMAIL` (and an `NCBI_API_KEY`, for faster searches) in `.env`.
+
+**Databases without an API** (Embase, Web of Science, Scopus, CINAHL, PsycINFO, Cochrane, IEEE,
+ACM, ...): search on the website, export as RIS, PubMed MEDLINE (.txt), BibTeX or CSV, and import
+each file once, with the query copied **exactly**:
+
+```bash
+litreview search add exports/embase.ris --round 1 --source Embase           --date 2027-01-10 --query "..."
+litreview search add exports/wos.ris    --round 1 --source "Web of Science" --date 2027-01-10 --query "..."
+```
+
+A CSV needs a header row with `title` and any of `authors` (separated by `;`), `year`, `journal`,
+`doi`, `pmid`, `abstract`, `id`: any source can be put into that table.
+
+**Other methods** (PRISMA 2020: citation searching, websites, organisations, experts): import the
+records with `--other`, and say in `--query` how they were found. The flow diagram counts them
+apart from the databases:
+
+```bash
+litreview search add refs.csv --round 1 --source "reference lists" --other "citation searching" \
+    --date 2027-02-01 --query "backward citation searching of the included studies"
 litreview dedup
 ```
 
@@ -222,7 +248,63 @@ litreview extract adjudicate              # corrections to the adjudicator, then
 
 The final values are `data/extraction/table.csv`: one row per study, one column per field.
 
-### 3.7 Writing up
+### 3.7 Critical appraisal (systematic reviews; optional for scoping reviews)
+
+On for `type = "systematic"`; a scoping review turns it on with `[stages.appraisal] enabled = true`
+(and names the tool in `tool = "RoB 2"`, for the Methods text).
+
+```bash
+litreview appraise export        # the first time, writes a RoB 2 template to protocol/appraisal_tool.md
+```
+
+Edit `protocol/appraisal_tool.md` to the protocol's tool (RoB 2, ROBINS-I, a JBI checklist, ...),
+one domain per row, the judgements from best to worst:
+
+```markdown
+| Domain | Question | Judgements |
+| --- | --- | --- |
+| D1 Randomisation | Bias arising from the randomisation process? | low \| some concerns \| high |
+```
+
+```bash
+litreview appraise export        # one sheet per reviewer: every study x domain, blind
+litreview import sheets/inbox/appraisal-judgment-01-*.csv
+litreview appraise adjudicate    # disagreements to the adjudicator, then import
+```
+
+A study's overall judgement is its worst domain. Results: `reports/appraisal.html`,
+`results/11-appraisal/`.
+
+### 3.8 Meta-analysis and certainty of evidence (systematic reviews)
+
+List the outcomes in `protocol/outcomes.md` (the first `litreview effects export` writes a
+template):
+
+```markdown
+| Outcome | Measure | Design | Description |
+| --- | --- | --- | --- |
+| mortality | RR | rct | All-cause mortality at 30 days |
+```
+
+Measures: OR, RR, RD (events and totals per group), MD, SMD (mean, SD, n per group), HR or
+ratio (estimate and 95% CI), difference (estimate and 95% CI). Design (rct or observational)
+is where GRADE starts.
+
+```bash
+litreview effects export         # each reviewer charts every outcome's numbers from every study (NR if not reported)
+litreview import sheets/inbox/effects-judgment-01-*.csv
+litreview effects adjudicate     # numbers the two charted differently
+litreview certainty export       # GRADE per outcome: risk of bias, inconsistency, indirectness, imprecision,
+                                 # publication bias (and the upgrades for observational evidence)
+litreview import sheets/inbox/certainty-judgment-01-*.csv
+litreview certainty adjudicate
+litreview report                 # reports/meta-analysis.html: forest plots, summary of findings
+```
+
+Pooling is inverse-variance random effects (DerSimonian-Laird), with the fixed-effect result,
+Q, tau² and I²; Egger's test from 10 studies. Results: `results/12-meta-analysis/`.
+
+### 3.9 Writing up
 
 ```bash
 litreview report
@@ -231,7 +313,27 @@ litreview export      # every step as CSV in results/, for the supplementary mat
 
 `results/` has one numbered folder per step (00-protocol, 01-identification, 02-deduplication,
 03-abstract-screening, 04-fulltext-retrieval, 05-fulltext-screening, 06-extraction, 07-prisma,
-08-reports, 09-audit); `results/README.md` lists every file and the PRISMA numbers.
+08-reports, 09-audit, 10-synthesis); `results/README.md` lists every file and the PRISMA numbers.
+
+**Results (PRISMA-ScR items 18, 20, 21):** `reports/synthesis.html` and `results/10-synthesis/`
+hold the characteristics table (one row per included source: first author, year, title,
+journal, database and the charted fields), the summary of each field (sources per value with
+percentages; median, IQR and range of numbers; reported or not), the sources by year, and a
+first draft of the Results paragraph. Choose the fields in `review.toml`:
+
+```toml
+[synthesis]
+characteristics = ["study_design", "clinical_domain", "task_type"]   # [] = every field
+summarize = []                                                       # [] = every non-text field
+```
+
+A value still waiting for a person is counted as "awaiting", never as not reported.
+
+**Figures:** `litreview export` also writes `results/figures/`, each figure as PDF (vector), PNG
+(300 dpi) and SVG: the PRISMA flow diagram, sources by year, one chart per charted field
+(`[synthesis] figures = [...]` picks the fields; default: those summarized), and, when the
+review has them, the appraisal traffic-light and summary plots and each outcome's forest plot
+(and funnel plot from 10 studies). `reports/synthesis.html` shows the charts too.
 
 Open `reports/status.html`; its navigation leads to every report:
 
@@ -294,7 +396,7 @@ litreview --project ai2026 status
 
 ## 7. Not there yet
 
-- Critical appraisal (required for systematic reviews, optional for scoping reviews).
+- Network meta-analysis, subgroup analysis and meta-regression.
 - Searching databases through their APIs (for now: search on the website, export, import).
 - A cap on LLM spending.
 - The classifier and extractor are tested with scripted replies only: check them on a

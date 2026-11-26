@@ -17,6 +17,7 @@ from lit_review.stages.screening import ScreeningStage
 @dataclass
 class Flow:
     identified: dict[str, Counter] = field(default_factory=dict)  # database -> round -> records
+    other: dict[str, Counter] = field(default_factory=dict)  # other method -> round -> records
     duplicates: Counter = field(default_factory=Counter)
     screened: Counter = field(default_factory=Counter)  # round -> records
     screen_excluded: Counter = field(default_factory=Counter)
@@ -37,7 +38,8 @@ class Flow:
 
     @property
     def rounds(self) -> list[int]:
-        return sorted(set(self.screened) | {r for c in self.identified.values() for r in c}) or [1]
+        return sorted(set(self.screened) | {r for c in [*self.identified.values(), *self.other.values()]
+                                            for r in c}) or [1]
 
     @property
     def final(self) -> bool:
@@ -50,7 +52,8 @@ def flow(project: Project) -> Flow:
     rounds = identification.first_round(project)
     rnd = lambda p: rounds.get(p, 1)
     for r in prep.searches(project.data):
-        f.identified.setdefault(r.run.source, Counter())[prep.search_round(r)] += len(r.papers)
+        into = f.other if prep.other_method(r) else f.identified
+        into.setdefault(prep.other_method(r) or r.run.source, Counter())[prep.search_round(r)] += len(r.papers)
     for r, c in identification.counts(project).items():
         f.duplicates[r] = c["identified"] - c["unique"]
     if protocol.current(project) is None:
@@ -114,6 +117,9 @@ def boxes(f: Flow, scoping: bool) -> list[tuple[str, list[str], list[str]]]:
     ident = [f"Records identified from databases (n = {n(sum(total(c) for c in f.identified.values()))})"]
     ident += [f"{db} (n = {n(total(c))})" for db, c in sorted(f.identified.items())]
     ident += split(Counter({r: sum(c.get(r, 0) for c in f.identified.values()) for r in rs}))
+    if f.other:  # PRISMA 2020: records from other methods (citation searching, websites, ...), counted apart
+        ident += [f"Records identified from other methods (n = {n(sum(total(c) for c in f.other.values()))})"]
+        ident += [f"{m} (n = {n(total(c))})" for m, c in sorted(f.other.items())]
     removed = ["Records removed before screening:", f"Duplicate records (n = {n(total(f.duplicates))})", *split(f.duplicates)]
     screened = [f"Records screened (n = {n(total(f.screened))})", *split(f.screened)]
     excl = [f"Records excluded (n = {n(total(f.screen_excluded))})", *split(f.screen_excluded)]

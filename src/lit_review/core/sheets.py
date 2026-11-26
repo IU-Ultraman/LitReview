@@ -22,7 +22,8 @@ COLUMNS = ["sheet", "paper_id", "target_id", "reviewer", "title", "authors", "ye
 EXTRACTION_COLUMNS = ["sheet", "paper_id", "target_id", "reviewer", "title", "field", "description", "type", "text",
                       "shown", "evidence", "check", "value", "notes"]
 
-Purpose = Literal["calibration", "validation", "screening", "audit", "adjudication", "pilot", "verification"]
+Purpose = Literal["calibration", "validation", "screening", "audit", "adjudication", "pilot", "verification", "judgment"]
+JUDGED = {"appraisal", "effects", "certainty"}  # stages of lit_review.core.judged: answers in `value`
 
 
 class SheetRecord(BaseModel):
@@ -42,11 +43,13 @@ def records(project: Project, stage: str | None = None) -> list[SheetRecord]:
 
 
 def columns(record: SheetRecord) -> list[str]:
-    return EXTRACTION_COLUMNS if record.stage == "extraction" else COLUMNS
+    return EXTRACTION_COLUMNS if record.stage == "extraction" or record.stage in JUDGED else COLUMNS
 
 
 def _filled(record: SheetRecord) -> str:
     """The column that marks a row as answered."""
+    if record.stage in JUDGED:
+        return "value"
     if record.stage != "extraction":
         return "decision"
     return "value" if record.purpose == "pilot" else "check"

@@ -161,7 +161,23 @@ def test_detect_format_by_content(tmp_path):
     for text, fmt in [(MEDLINE, "medline"), (RIS, "ris"), (BIB, "bibtex")]:
         assert detect_format(tmp_path / "export.txt", text) == fmt
     with pytest.raises(ValueError):
-        detect_format(tmp_path / "export.csv", "title,doi\n")
+        detect_format(tmp_path / "export.txt", "title,doi\n")  # a table needs the .csv extension
+    assert detect_format(tmp_path / "export.csv", "title,doi\n") == "csv"
+
+
+def test_csv_import_and_other_methods(tmp_path):
+    (tmp_path / "data").mkdir()
+    path = tmp_path / "hand-search.csv"
+    path.write_text("Title,Authors,Year,DOI,Notes\nAn agent for triage,Lee A; Kim B,2025,https://doi.org/10.1/X,from refs\n"
+                    "A second paper,,2024,,\n", encoding="utf-8")
+    r = prep.import_search(tmp_path / "data", importer(None), path, "reference lists", "backward citation searching "
+                           "of the included studies", date(2026, 5, 1), run_id="r1", other="citation-searching")
+    assert r.papers[0].paper_id == "DOI:10.1/x" and r.papers[0].authors == ["Lee A", "Kim B"]
+    assert r.papers[1].paper_id.startswith("TITLE:") and r.papers[1].year == 2024
+    assert prep.other_method(prep.searches(tmp_path / "data")[0]) == "citation-searching"
+    (tmp_path / "bad.csv").write_text("doi\n10.1/x\n")
+    with pytest.raises(ValueError, match="title column"):
+        importer(None).load(tmp_path / "bad.csv", "x", "q", date(2026, 5, 1), "r1")
 
 
 def test_passes_import_search(tmp_path):

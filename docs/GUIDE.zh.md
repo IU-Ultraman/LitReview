@@ -56,7 +56,9 @@ strategy = "dual"      # dual：A、B 两个模型，不一致或没把握时由
 | 6 | 全文获取 | `fulltext retrieve`、`upload`、`unavailable`、`parse` | 帮忙找下载不到的全文 | 未获取数及原因 |
 | 7 | 全文校准、验证、筛选 | 同 3–5，把 `abstract` 换成 `fulltext` | 排除时写标准编号 | 全文排除及原因 |
 | 8 | 数据提取 | `form confirm`、`extract ...` | 试提取 3 篇；核对 AI 的每条记录 | 数据提取方法 |
-| 9 | 写论文 | `report` | 核对 Methods 文字 | 流程图、Methods |
+| 9 | 质量评价（系统综述；范围综述可选） | `appraise export`、`appraise adjudicate` | 每篇研究每个领域独立评价 | 偏倚风险（11） |
+| 10 | 合并分析、确定性（系统综述） | `effects ...`、`certainty ...` | 录入效应数据；GRADE 评级 | 综合、确定性（12–15） |
+| 11 | 写论文 | `report`、`export` | 核对 Methods 和 Results 文字 | 流程图、Methods、Results |
 
 任何时候不知道下一步做什么，运行：
 
@@ -99,12 +101,30 @@ litreview protocol lock
 
 ### 3.2 检索
 
-在各数据库网站上检索，导出成 RIS（Embase、Web of Science、IEEE、ACM、arXiv）、PubMed 的 MEDLINE 格式（.txt）或 BibTeX。每个文件导入一次，检索式要**原样**照抄：
+**通过 API 检索**（PubMed、Europe PMC、arXiv）：由 LitReview 直接检索数据库，自动记录检索式、日期限制、检索时间和命中数，取回全部记录（命中数超过 `--max`，默认 10,000，会拒绝执行），原始返回结果保存在 `data/searches/<运行编号>/`：
 
 ```bash
-litreview search add exports/pubmed.txt --round 1 --source pubmed  --date 2027-01-10 --query '("AI agent"[tiab] OR ...)'
-litreview search add exports/embase.ris --round 1 --source embase  --date 2027-01-10 --query "..."
-litreview search add exports/wos.ris    --round 1 --source wos     --date 2027-01-10 --query "..."
+litreview search run --source pubmed    --round 1 --query '("AI agent"[tiab] OR ...) AND ...' --from 2023-01-01
+litreview search run --source europepmc --round 1 --query '...'
+litreview search run --source arxiv     --round 1 --query 'abs:"AI agent" AND ...'
+```
+
+PubMed 建议在 `.env` 里填 `NCBI_EMAIL`（有 `NCBI_API_KEY` 会更快）。
+
+**没有 API 的数据库**（Embase、Web of Science、Scopus、CINAHL、PsycINFO、Cochrane、IEEE、ACM 等）：在网站上检索，导出成 RIS、PubMed MEDLINE（.txt）、BibTeX 或 CSV，每个文件导入一次，检索式要**原样**照抄：
+
+```bash
+litreview search add exports/embase.ris --round 1 --source Embase           --date 2027-01-10 --query "..."
+litreview search add exports/wos.ris    --round 1 --source "Web of Science" --date 2027-01-10 --query "..."
+```
+
+CSV 要有表头：`title` 必填，其余可选 `authors`（用 `;` 分隔）、`year`、`journal`、`doi`、`pmid`、`abstract`、`id`。任何来源整理成这张表都能导入。
+
+**其他方法**（PRISMA 2020：查参考文献、网站、机构、专家推荐等）：导入时加 `--other`，在 `--query` 里写明是怎么找到的。流程图会把这些记录和数据库分开计数：
+
+```bash
+litreview search add refs.csv --round 1 --source "reference lists" --other "citation searching" \
+    --date 2027-02-01 --query "backward citation searching of the included studies"
 litreview dedup
 ```
 
@@ -198,14 +218,75 @@ litreview extract adjudicate              # 审稿人改过的地方交给裁决
 
 最终结果在 `data/extraction/table.csv`，每篇研究一行，每个字段一列。
 
-### 3.7 写论文
+### 3.7 质量评价（系统综述必做；范围综述可选）
+
+`type = "systematic"` 时自动开启；范围综述要做的话，设 `[stages.appraisal] enabled = true`（并在 `tool = "RoB 2"` 写工具名，用于 Methods 文字）。
+
+```bash
+litreview appraise export        # 第一次会把 RoB 2 模板写到 protocol/appraisal_tool.md
+```
+
+把 `protocol/appraisal_tool.md` 改成方案里的工具（RoB 2、ROBINS-I、JBI 清单等），每个领域一行，判断从好到差排列：
+
+```markdown
+| Domain | Question | Judgements |
+| --- | --- | --- |
+| D1 Randomisation | Bias arising from the randomisation process? | low \| some concerns \| high |
+```
+
+```bash
+litreview appraise export        # 每位审稿人一张表：每篇研究 × 每个领域，互不可见
+litreview import sheets/inbox/appraisal-judgment-01-*.csv
+litreview appraise adjudicate    # 分歧交给裁决人，再导入
+```
+
+每篇研究的整体判断取最差的领域。结果见 `reports/appraisal.html` 和 `results/11-appraisal/`。
+
+### 3.8 合并分析和证据确定性（系统综述）
+
+在 `protocol/outcomes.md` 列出结局（第一次运行 `litreview effects export` 会写模板）：
+
+```markdown
+| Outcome | Measure | Design | Description |
+| --- | --- | --- | --- |
+| mortality | RR | rct | All-cause mortality at 30 days |
+```
+
+效应量：OR、RR、RD（每组事件数和总人数），MD、SMD（每组均值、标准差、人数），HR 或 ratio（估计值和 95% CI），difference（估计值和 95% CI）。Design（rct 或 observational）决定 GRADE 的起点。
+
+```bash
+litreview effects export         # 两位审稿人各自录入每篇研究每个结局的数据（没报告写 NR）
+litreview import sheets/inbox/effects-judgment-01-*.csv
+litreview effects adjudicate     # 两人录得不一样的数字交给裁决人
+litreview certainty export       # 每个结局的 GRADE：偏倚风险、不一致性、间接性、不精确性、发表偏倚
+                                 # （观察性证据另有升级项）
+litreview import sheets/inbox/certainty-judgment-01-*.csv
+litreview certainty adjudicate
+litreview report                 # reports/meta-analysis.html：森林图、结果总结表
+```
+
+合并用逆方差随机效应模型（DerSimonian-Laird），同时给固定效应结果、Q、τ² 和 I²；10 篇及以上做 Egger 检验。结果见 `results/12-meta-analysis/`。
+
+### 3.9 写论文
 
 ```bash
 litreview report
 litreview export      # 每一步的结果导出为 results/ 下的 CSV，可作补充材料
 ```
 
-`results/` 按步骤分成编号文件夹（00-protocol、01-identification、02-deduplication、03-abstract-screening、04-fulltext-retrieval、05-fulltext-screening、06-extraction、07-prisma、08-reports、09-audit），`results/README.md` 列出每个文件和 PRISMA 各项数字。
+`results/` 按步骤分成编号文件夹（00-protocol、01-identification、02-deduplication、03-abstract-screening、04-fulltext-retrieval、05-fulltext-screening、06-extraction、07-prisma、08-reports、09-audit、10-synthesis），`results/README.md` 列出每个文件和 PRISMA 各项数字。
+
+**结果部分（PRISMA-ScR 第 18、20、21 条）**：`reports/synthesis.html` 和 `results/10-synthesis/` 里有研究特征表（每篇纳入研究一行：第一作者、年份、题目、期刊、数据库和提取的字段）、每个字段的汇总（各取值的篇数和百分比；数值的中位数、四分位距和范围；是否报告）、按年份的篇数，以及一段 Results 草稿。在 `review.toml` 里选字段：
+
+```toml
+[synthesis]
+characteristics = ["study_design", "clinical_domain", "task_type"]   # [] = 全部字段
+summarize = []                                                       # [] = 全部非文本字段
+```
+
+还在等人确认的值记为"awaiting"（待定），不会算成未报告。
+
+**图**：`litreview export` 同时生成 `results/figures/`，每张图都有 PDF（矢量）、PNG（300 dpi）和 SVG 三种格式：PRISMA 流程图、按年份的篇数、每个提取字段的分布图（`[synthesis] figures = [...]` 选字段，默认和汇总表相同），以及有质量评价或合并分析时的交通灯图、汇总条形图、每个结局的森林图（10 篇及以上另有漏斗图）。`reports/synthesis.html` 里也显示这些图。
 
 打开 `reports/status.html`，从导航能看到全部报告：
 
@@ -254,7 +335,7 @@ litreview --project ai2026 status
 
 ## 7. 还没有的功能
 
-- 质量评价（系统综述需要；范围综述可选）。
+- 网络 meta 分析、亚组分析和 meta 回归。
 - 通过数据库 API 直接检索（现在是在网站上检索、导出、再导入）。
 - LLM 花费上限。
 - 分类器和提取器只用模拟回复测试过，第一次用真实模型时请先在验证集上检查。

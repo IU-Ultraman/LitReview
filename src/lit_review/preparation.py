@@ -41,16 +41,33 @@ def run_search(data: Path, searcher: Searcher, query: str, max_results: int, *, 
 
 
 def import_search(data: Path, importer: SearchImporter, path: Path, source: str, query: str, run_at: date,
-                  *, run_id: str, search_round: int = 1) -> SearchResult:
-    """A search a person ran in a database's own interface (SearchImporter has no entry point)."""
+                  *, run_id: str, search_round: int = 1, other: str | None = None) -> SearchResult:
+    """A search a person ran in a database's own interface (SearchImporter has no entry point).
+    other: records found by another method than a database search (PRISMA 2020: citation
+    searching, websites, organisations, ...), counted apart in the flow diagram."""
     r = importer.load(path, source, query, run_at, run_id)
     check_run_id(r.run, run_id)
     if (r.run.source, r.run.query, r.run.run_at) != (source, query, run_at):
         raise ValueError(f"importer returned {r.run.source!r} / {r.run.query!r} / {r.run.run_at}, "
                          f"not {source!r} / {query!r} / {run_at}")
     check_search_result(r)
+    if other:
+        r.run.extensions.setdefault(PIPELINE, {})["other"] = other
     append(data / SEARCH, [_set_round(r, search_round)])
     return r
+
+
+def how_found(r: SearchResult) -> str:
+    """"API" (searched through the database's API), "export" (searched on its website), or
+    "other: <method>"."""
+    if other_method(r):
+        return f"other: {other_method(r)}"
+    return "API" if r.run.provenance.producer.startswith("api:") else "export"
+
+
+def other_method(r: SearchResult) -> str | None:
+    """The method of records found other than by a database search; None for a database."""
+    return r.run.extensions.get(PIPELINE, {}).get("other")
 
 
 def searches(data: Path) -> list[SearchResult]:

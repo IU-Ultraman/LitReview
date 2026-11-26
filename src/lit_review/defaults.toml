@@ -20,6 +20,7 @@ registration = ""                # e.g. an OSF id; empty is a deviation (PRISMA-
 classifier = "lit_review.impl.classifiers:classifier"   # returns a LitKit Classifier
 extractor = "lit_review.impl.extractors:extractor"      # returns a LitKit FormExtractor
 search_importer = "lit_review.impl.search:importer"     # returns a LitKit SearchImporter (search add)
+searchers = "lit_review.impl.search_api:searchers"      # returns {name: raw_dir -> LitKit Searcher} (search run)
 dedup = "lit_review.impl.search:dedup"                  # returns a function list[Paper] -> DedupResult
 retrievers = "lit_review.impl.retrieval:retrievers"     # returns a list of LitKit Retrievers
 parsers = "lit_review.impl.parsing:parsers"             # returns a list of LitKit Parsers
@@ -98,5 +99,12 @@ adjudicate_corrections = true    # a disputed correction goes to the adjudicator
 # ---------------------------------------------------------------- appraisal
 [stages.appraisal]
 enabled = false                  # PRISMA-ScR item 12: optional; always on for systematic reviews
-tool = ""                        # e.g. RoB 2, ROBINS-I, a JBI checklist
+tool = ""                        # the tool's name for the Methods text, e.g. RoB 2; its domains are
+                                 # protocol/appraisal_tool.md (litreview appraise export writes a template)
 reviewers_per_paper = 2
+
+# ---------------------------------------------------------------- results (PRISMA-ScR 18, 20, 21)
+[synthesis]                      # reports/synthesis.html and results/10-synthesis/ (litreview export)
+characteristics = []             # form fields in the characteristics table; [] = every field
+summarize = []                   # form fields summarized value by value; [] = every non-text field
+figures = []                     # form fields drawn as charts (results/figures/); [] = those summarized

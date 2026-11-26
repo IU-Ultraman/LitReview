@@ -53,7 +53,8 @@ PAGES = [("status.html", "Status"), ("prisma.html", "PRISMA flow"), ("protocol.h
          ("abstract-validation.html", "Abstract validation"), ("abstract-screening.html", "Abstract screening"),
          ("retrieval.html", "Retrieval"), ("fulltext-calibration.html", "Full-text calibration"),
          ("fulltext-validation.html", "Full-text validation"), ("fulltext-screening.html", "Full-text screening"),
-         ("extraction.html", "Extraction")]
+         ("extraction.html", "Extraction"), ("appraisal.html", "Appraisal"), ("synthesis.html", "Results"),
+         ("meta-analysis.html", "Meta-analysis")]
 
 
 def esc(x) -> str:
@@ -108,8 +109,8 @@ def kpis(items: list[tuple[str, str]]) -> str:
                                           for label, v in items) + "</div>"
 
 
-def methods(text: str) -> str:
-    return f'<h2>For the Methods section</h2><div class="methods">{esc(text)}</div>' \
+def methods(text: str, section: str = "Methods") -> str:
+    return f'<h2>For the {section} section</h2><div class="methods">{esc(text)}</div>' \
            '<p class="note">Generated from the data; check it before use.</p>'
 
 

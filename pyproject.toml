@@ -11,6 +11,7 @@ requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.28.1",
     "litkit @ git+https://github.com/IU-Ultraman/LitKit@2198384bf19ff4a9c1503b35c76018b1a757b6dc",
+    "matplotlib>=3.11.2",
     "pypdf>=7.1.1",
 ]
 

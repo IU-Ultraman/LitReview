@@ -43,8 +43,8 @@ def _num(x: float | None) -> str:
 class _Out:
     """Files written, with a one-line description each, for the index."""
 
-    def __init__(self, root: Path):
-        self.root, self.lines = root, []
+    def __init__(self, root: Path, project: Project | None = None):
+        self.root, self.lines, self.project = root, [], project
 
     def table(self, rel: str, what: str, header: list[str], rows) -> int:
         k = _csv(self.root / rel, header, rows)
@@ -72,10 +72,10 @@ def _protocol(p: Project, o: _Out) -> None:
 def _identification(p: Project, o: _Out) -> None:
     d = "01-identification"
     ss = prep.searches(p.data)
-    o.table(f"{d}/searches.csv", "one row per database search (PRISMA items 6-7)",
-            ["round", "source", "run_at", "records", "n_results", "query"],
-            ([prep.search_round(r), r.run.source, r.run.run_at, len(r.papers), r.run.n_results, r.run.query]
-             for r in ss))
+    o.table(f"{d}/searches.csv", "one row per search (PRISMA items 6-7): how it was run (API, export, other method)",
+            ["round", "source", "how", "run_at", "date_from", "date_to", "records", "n_results", "query"],
+            ([prep.search_round(r), r.run.source, prep.how_found(r), r.run.run_at, r.run.date_from or "",
+              r.run.date_to or "", len(r.papers), r.run.n_results, r.run.query] for r in ss))
     o.table(f"{d}/records_identified.csv", "every record as exported, before deduplication",
             ["round", "source", "paper_id", "title", "year", "doi", "pmid"],
             ([prep.search_round(r), r.run.source, x.paper_id, x.title, x.year or "", x.doi or "", x.pmid or ""]
@@ -209,6 +209,78 @@ def _extraction(p: Project, o: _Out, titles: dict[str, str]) -> None:
     o.copy(p.data / extraction.TABLE, f"{d}/7-data_table.csv", "the charted data: one row per study, one column per field")
 
 
+def _synthesis(p: Project, o: _Out) -> None:
+    from lit_review import synthesis as sy
+    d = "10-synthesis"
+    head, rows = sy.characteristics(p, [])
+    o.table(f"{d}/characteristics.csv", "one row per included source: bibliographic details and every charted "
+            "field (PRISMA-ScR 18, 20; empty = awaiting a person, NR = not reported)", head, rows)
+    ss = sy.summaries(p)
+    o.table(f"{d}/summary.csv", "per field and value: sources and % of the sources with a final value (PRISMA-ScR 21)",
+            ["field", "type", "value", "sources", "percent", "of"],
+            [r for s in ss if s.counts for r in
+             [*([s.field, s.type, v, k, f"{k / s.final:.1%}", s.final] for v, k in s.counts),
+              [s.field, s.type, "not reported", s.final - s.reported, f"{(s.final - s.reported) / s.final:.1%}",
+               s.final], *([[s.field, s.type, "awaiting a person", s.awaiting, "", ""]] if s.awaiting else [])]])
+    o.table(f"{d}/numbers.csv", "numeric fields: median, quartiles and range of the reported values",
+            ["field", "reported", "of", "median", "q1", "q3", "min", "max"],
+            ([s.field, s.reported, s.final, *(s.stats[k] for k in ("median", "q1", "q3", "min", "max"))]
+             for s in ss if s.stats))
+    o.table(f"{d}/reporting.csv", "every field: sources reporting it, not reporting it, awaiting a person",
+            ["field", "type", "reported", "not_reported", "awaiting"],
+            ([s.field, s.type, s.reported, s.final - s.reported, s.awaiting] for s in ss))
+    o.table(f"{d}/years.csv", "included sources by year of publication", ["year", "sources"], sy.years(p))
+    (p.root / RESULTS / d / "results_draft.txt").write_text(sy.results_text(p) + "\n", encoding="utf-8")
+    o.lines.append((f"{d}/results_draft.txt", "a first draft of the Results paragraph (check before use)"))
+
+
+def _judged(o: _Out, d: str, stage) -> None:
+    o.table(f"{d}/judgments.csv", "every judgement: reviewers independently, then the adjudicator",
+            ["unit", "item", "reviewer", "role", "value", "notes", "sheet"],
+            ([j.unit, j.target, j.reviewer, j.role, j.value, j.notes, j.sheet] for j in stage.judgments(o.project)))
+
+
+def _appraisal(p: Project, o: _Out) -> None:
+    from lit_review.stages.appraisal import AppraisalStage, tool
+    st = AppraisalStage()
+    if st.ready(p) is not None:
+        return
+    d, ds = "11-appraisal", tool(p)
+    o.table(f"{d}/tool.csv", "the appraisal tool: domains, questions, judgements (best to worst)",
+            ["domain", "question", "judgements"], ([x.name, x.question, " | ".join(x.judgements)] for x in ds))
+    _judged(o, d, st)
+    o.table(f"{d}/table.csv", "final judgement per study and domain, and overall (worst domain); empty = awaiting",
+            ["paper_id", *[x.name for x in ds], "overall"],
+            ([pid, *(r[x.name] or "" for x in ds), r["overall"] or ""] for pid, r in st.table(p).items()))
+
+
+def _meta(p: Project, o: _Out) -> None:
+    from lit_review import meta
+    from lit_review.stages.effects import CertaintyStage, EffectsStage, analyses
+    if CertaintyStage().ready(p) is not None:
+        return
+    d, an = "12-meta-analysis", analyses(p)
+    _judged(o, d + "/effects", EffectsStage())
+    _judged(o, d + "/certainty", CertaintyStage())
+    o.table(f"{d}/study_effects.csv", "each study's effect per outcome (analysis scale: log for ratios) and 95% CI",
+            ["outcome", "measure", "paper_id", "effect", "ci_low", "ci_high", "variance", "participants"],
+            ([a.outcome.name, a.outcome.measure, e.study, meta.back(a.outcome.measure, e.y),
+              meta.back(a.outcome.measure, e.y - meta.Z95 * e.v ** 0.5),
+              meta.back(a.outcome.measure, e.y + meta.Z95 * e.v ** 0.5), e.v, e.n or ""]
+             for a in an for e in a.effects))
+    o.table(f"{d}/summary_of_findings.csv", "per outcome: studies, pooled effects, heterogeneity, Egger, GRADE",
+            ["outcome", "measure", "design", "studies", "participants", "fixed", "fixed_low", "fixed_high", "random",
+             "random_low", "random_high", "p", "q", "p_q", "tau2", "i2", "egger_intercept", "egger_p", "certainty",
+             "not_reported", "awaiting"],
+            ([a.outcome.name, a.outcome.measure, a.outcome.design, len(a.effects), sum(e.n or 0 for e in a.effects),
+              *((meta.back(a.outcome.measure, x) for x in (*a.pooled.fixed, *a.pooled.random)) if a.pooled
+                else [""] * 6),
+              *((a.pooled.p_random, a.pooled.q, a.pooled.p_q, a.pooled.tau2, a.pooled.i2) if a.pooled else [""] * 5),
+              *(a.egger or ("", "")), a.certainty or "awaiting", len(a.not_reported), len(a.awaiting)] for a in an))
+    o.table(f"{d}/grade.csv", "GRADE judgements per outcome and domain (final)", ["outcome", "domain", "judgement"],
+            ([a.outcome.name, k, v] for a in an for k, v in a.grade.items()))
+
+
 def _prisma(p: Project, o: _Out) -> list[str]:
     d = "07-prisma"
     f = prisma.flow(p)
@@ -229,7 +301,7 @@ def export(project: Project) -> Path:
     out = p.root / RESULTS
     if out.exists():
         shutil.rmtree(out)
-    o = _Out(out)
+    o = _Out(out, p)
     rounds = identification.first_round(p)
     titles = {x.paper_id: x.title for x in prep.papers(p.data)}
     _protocol(p, o)
@@ -240,7 +312,15 @@ def export(project: Project) -> Path:
         _retrieval(p, o, titles)
         _screening(p, o, ScreeningStage("fulltext"), "05-fulltext-screening", titles)
         _extraction(p, o, titles)
+    if extraction.form(p) is not None:
+        _synthesis(p, o)
+    _appraisal(p, o)
+    _meta(p, o)
     flow = _prisma(p, o)
+    from lit_review.reports import figures
+    for path in figures.save(p, out / "figures"):
+        if path.suffix == ".pdf":
+            o.lines.append((f"figures/{path.stem}.pdf|png|svg", "figure for the manuscript (PDF vector, PNG 300 dpi, SVG)"))
     for path in reports.write(p):
         o.copy(path, f"08-reports/{path.name}", "HTML report")
     o.table("09-audit/audit.csv", "every command that changed data: when, who, what",

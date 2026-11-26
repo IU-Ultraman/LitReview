@@ -229,12 +229,12 @@ deviations: none
 3. **已完成。** `core/sampling.py`、`core/sheets.py`、`core/agreement.py`、`core/gates.py`；校准和验证在 `stages/screening.py` 里。κ 和 CI 能重现 2026 年的数字（0.89、0.77，合并 0.86 [0.66–1.00]）；门控没通过时全量运行被拒绝。
 4. **已完成。** `core/policy.py`，以及带三种策略和裁决的全量阶段。
 5. **已完成。** 带轮次的 `stages/identification.py`；带原因的 `stages/retrieval.py`。
-6. **已完成。** `stages/extraction.py`（表单、预试、全量、核查、裁决）和 `extraction.html`。待做：`stages/appraisal.py`。
+6. **已完成。** `stages/extraction.py`（表单、预试、全量、核查、裁决）和 `extraction.html`；`stages/appraisal.py`（任意评价工具写成表格，两位审稿人，整体判断取最差领域）和 `appraisal.html`；系统综述的 `stages/effects.py` 和 `meta.py`（效应数据、DerSimonian-Laird 随机效应、I²、Egger 检验、GRADE）和 `meta-analysis.html`。
 7. **已完成。** 报告和 PRISMA 流程图（`litreview report`，`src/lit_review/reports/`）。
 8. **已完成。** 导入器和回归测试（§9），包括数据提取。
 9. **已完成。** 内置实现（`src/lit_review/impl/`）：RIS / MEDLINE / BibTeX 导入和去重（用 2026 原始导出文件检查过：每个文件的条数都对上；去重后 1,975 条，2026 是 1,977 条，差的 2 条是同一 DOI 下改了标题的预印本）、Europe PMC 全文获取、PDF / JATS / HTML 解析（抽样的 25 个 2026 PDF 全部解析成功）、两个模型加裁判的分类器和提取器（用模拟的 LLM 回复测试过，还没接真实模型跑）。
 
-还没做：通过 API 检索数据库、质量评价、用真实模型跑分类器和提取器。
+还没做：通过 API 检索数据库、用真实模型跑分类器和提取器、网络 meta 分析、亚组分析和 meta 回归。
 
 ## 11. 参考来源
 

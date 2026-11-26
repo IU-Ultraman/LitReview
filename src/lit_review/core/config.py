@@ -95,6 +95,7 @@ class Implementations(_Model):
     classifier: str
     extractor: str
     search_importer: str
+    searchers: str
     dedup: str
     retrievers: str
     parsers: str
@@ -105,12 +106,19 @@ class LLM(_Model):
     models: dict[str, str]  # operation (e.g. "screening.judge") -> LitKit model registry name
 
 
+class Synthesis(_Model):
+    characteristics: list[str]  # form fields in the characteristics table; [] = every field
+    summarize: list[str]  # form fields summarized value by value; [] = every non-text field
+    figures: list[str]  # form fields drawn as charts; [] = every field summarized value by value
+
+
 class Config(_Model):
     review: ReviewSettings
     protocol: ProtocolSettings
     implementations: Implementations
     llm: LLM
     stages: Stages
+    synthesis: Synthesis
 
     def appraisal_on(self) -> bool:
         return self.stages.appraisal.enabled or self.review.type == "systematic"

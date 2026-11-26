@@ -14,9 +14,12 @@ from lit_review.stages.screening import ScreeningStage
 
 
 def stages(project: Project) -> list[Stage]:
-    """The stage list of the review type (appraisal comes later)."""
+    """Every stage in order; appraisal reports itself as not part of a scoping review that does
+    not appraise, effects and certainty as not part of a scoping review."""
+    from lit_review.stages.appraisal import AppraisalStage
+    from lit_review.stages.effects import CertaintyStage, EffectsStage
     return [ProtocolStage(), IdentificationStage(), ScreeningStage("abstract"), RetrievalStage(),
-            ScreeningStage("fulltext"), ExtractionStage()]
+            ScreeningStage("fulltext"), ExtractionStage(), AppraisalStage(), EffectsStage(), CertaintyStage()]
 
 
 def stage(project: Project, name: str) -> Stage:

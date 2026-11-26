@@ -18,8 +18,9 @@ policies, adjudication), full-text retrieval (Europe PMC open access, manual upl
 (PDF, JATS XML, HTML), data extraction (form, pilot, AI run, checking of every record), the
 `status` / `next` commands, HTML reports with the PRISMA flow diagram, and the import of the 2026
 Agentic AI review. The LLM classifier and extractor (two models and a judge, through OpenRouter)
-are tested with scripted replies only; they have not been run against a real model yet. Not yet:
-critical appraisal (systematic reviews) and database searches through APIs.
+are tested with scripted replies only; they have not been run against a real model yet. Also
+done: the results tables (characteristics, summaries), critical appraisal, and for systematic
+reviews effect data, meta-analysis and GRADE. Not yet: database searches through APIs.
 
 ## Install
 
@@ -109,6 +110,7 @@ affects then start again.
 One command per database export, then deduplication across all rounds:
 
 ```bash
+litreview search run --source pubmed --round 1 --query "<the strategy>"   # through the API: pubmed, europepmc, arxiv
 litreview search add pubmed.txt  --round 1 --source pubmed --query "<the strategy exactly as run>" --date 2026-05-01
 litreview search add embase.ris  --round 1 --source embase --query "..." --date 2026-05-01
 litreview dedup
@@ -182,6 +184,11 @@ round), `validate new fulltext` (80) and `validate run-ai fulltext`, then `scree
 ```bash
 litreview report                 # all reports into reports/; or name some: litreview report prisma status
 litreview export                 # the whole review, start to end, as CSV files in results/ (one folder per step)
+                                 # results/10-synthesis + reports/synthesis.html: characteristics table, summaries
+                                 # results/figures: PRISMA flow, charts, forest plots (PDF, PNG 300 dpi, SVG)
+litreview appraise export|adjudicate      # critical appraisal (protocol/appraisal_tool.md), two reviewers
+litreview effects export|adjudicate       # systematic: effect data per study and outcome (protocol/outcomes.md)
+litreview certainty export|adjudicate     # systematic: GRADE per outcome; meta-analysis in reports/meta-analysis.html
 ```
 
 One self-contained HTML file per report (open in a browser, mail to co-authors):
