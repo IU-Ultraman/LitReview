@@ -264,8 +264,9 @@ class ScreeningStage:
         nxt = {"the AI has not screened the validation set":
                f'first run "AI screens the validation set" (litreview validate run-ai {self.name})',
                "no validation set yet": f'first draw one: "New validation set" (litreview validate new {self.name})'}
+        required = self.settings(project).validation.required
         out = [f"calibration: {r}" for r in cal.reasons] + [f"validation: {r}" + (f": {nxt[r]}" if r in nxt else "")
-                                                            for r in val.reasons]
+                                                            for r in (val.reasons if required else [])]
         if val.passed and val.signature != signature(classifier, self.name):
             out.append(f"the classifier {signature(classifier, self.name)!r} is not the validated one ({val.signature!r})")
         return out
@@ -547,7 +548,15 @@ class ScreeningStage:
         if val.ai:
             details.append(f"validation, AI vs consensus: {_fmt(val.ai)}, sensitivity {val.ai.sensitivity:.2f}, "
                            f"specificity {val.ai.specificity:.2f} ({val.signature})")
-        if not val.passed:
+        if not val.passed and not self.settings(project).validation.required:  # optional: never blocks
+            if val.rounds and not all(r.complete for r in val.rounds):
+                details.append("validation (optional): waiting for its sheets")
+            elif val.rounds and val.ai is None:
+                details.append("validation (optional): labelled; the AI has not screened it "
+                               f"(litreview validate run-ai {self.name})")
+            elif val.rounds:
+                details.append("validation (optional): " + "; ".join(val.reasons))
+        elif not val.passed:
             if not val.rounds:
                 return StageState("in-progress", "calibration passed; validation not started",
                                   [Action(f"litreview validate new {self.name}")], details=details)

@@ -6,14 +6,17 @@ criteria.md for both stages instead."""
 from __future__ import annotations
 
 import hashlib
+import re
 from datetime import UTC, datetime
+from pathlib import Path
 
+from litkit.llm import LLMClient, LLMRequest
 from litkit.schemas import ClassificationTask
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from lit_review import classification as cl
 from lit_review.core.config import Deviation
-from lit_review.core.project import CRITERIA_TEMPLATES, PROMPT_TEMPLATES, Project, audit
+from lit_review.core.project import CRITERIA_TEMPLATES, PROMPT_TEMPLATES, PROTOCOL_TEMPLATES, Project, audit
 from lit_review.stages.base import Action, StageState
 from lit_review.store import append, load
 
@@ -66,6 +69,128 @@ def build_tasks(project: Project) -> list[ClassificationTask]:
     return [t.model_copy(update={"reasons_required_for": getattr(project.config.stages, stages[t.task_id])
                                  .screening.require_reasons})
             for t in tasks]
+
+
+# --- the AI drafts the screening prompts from protocol.md --------------------------------
+
+DRAFT_OPERATION = "protocol.prompts"  # its model: [llm.models] "protocol.prompts"
+
+
+class DraftedPrompts(BaseModel):
+    abstract: str = Field(description="the whole of protocol/prompts/abstract.md, in Markdown")
+    fulltext: str = Field(description="the whole of protocol/prompts/fulltext.md, in Markdown")
+
+
+DRAFTING = "prompts/drafting.md"  # under protocol/: the instructions the AI drafts the prompts with
+
+_DRAFTING_NOTE = """<!-- The instructions the AI gets to draft protocol/prompts/abstract.md and fulltext.md from
+protocol.md (AI writes the screening prompts). Edit them freely; this note is not sent. Where they stand,
+{kind} becomes scoping or systematic, {frame} the eligibility frame (PCC or PICO), and {abstract} and
+{fulltext} the templates of the two prompts. Empty this file to go back to the default. -->
+
+"""
+
+DRAFTING_DEFAULT = """You write the two screening prompts of a {kind} review from its protocol. Each prompt is
+given whole to a language model that screens one paper at a time: the first sees only the title and
+abstract, the second the full text. People will read and edit both before they are locked.
+
+Write each prompt in Markdown, in English, following the template below. Rules that the software checks:
+- Every criterion starts a line with its id, a full stop and a short name in capitals, then what it
+  requires: "I1. ADULT PATIENTS. ...", "E2. NO EMPIRICAL DATA. ...". Inclusion criteria are I1, I2, ...;
+  exclusion criteria E1, E2, ...; checks that only the full text allows are FT1, FT2, ... and appear only
+  in the full-text prompt. Sub-points go on the following lines (start them with "-").
+- Both prompts have exactly the same inclusion and exclusion ids (I and E); the wording may differ by stage.
+- Derive every criterion from the protocol: its question, its eligibility criteria ({frame}), the types of
+  sources or study designs, dates and languages. Do not invent requirements the protocol does not state;
+  where the protocol is vague, write the criterion as stated and note the ambiguity as a decision rule.
+- Title and abstract stage: recall first. Include when every inclusion criterion is plausibly met;
+  exclude only on a clear signal, naming the criterion; when the abstract is genuinely ambiguous,
+  answer unsure with low confidence.
+- Full-text stage: precision first. Every inclusion criterion must be verified in the methods and
+  results; exclusions cite the section; a missing section or a genuine close call is unsure.
+- End each prompt with 3 to 6 short worked examples, each marked "(hypothetical)": a paper described in
+  a sentence or two, the decision and the criterion it turns on. Include at least one exclude and one
+  unsure.
+
+The template of each prompt (replace its placeholder text):
+
+=== abstract.md ===
+{abstract}
+=== fulltext.md ===
+{fulltext}"""
+
+
+def drafting_file(project: Project) -> Path:
+    """protocol/prompts/drafting.md, written with the default instructions when missing or empty."""
+    path = project.protocol_dir / DRAFTING
+    if not path.exists() or not path.read_text().strip():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(_DRAFTING_NOTE + DRAFTING_DEFAULT + "\n")
+    return path
+
+
+def drafting_instructions(project: Project) -> str:
+    """The drafting instructions of the project, without their <!-- notes -->, placeholders filled."""
+    kind = project.config.review.type
+    frame = "PCC: population, concept, context" if kind == "scoping" else "PICO: population, intervention, comparator, outcomes"
+    text = re.sub(r"<!--.*?-->", "", drafting_file(project).read_text(), flags=re.DOTALL).strip()
+    for key, value in (("kind", kind), ("frame", frame), ("abstract", PROMPT_TEMPLATES[kind]["abstract"]),
+                       ("fulltext", PROMPT_TEMPLATES[kind]["fulltext"])):
+        text = text.replace("{" + key + "}", value)
+    return text
+
+
+def protocol_text(project: Project) -> str:
+    """protocol.md, refused while it is still the template (nothing to draft from)."""
+    path = project.protocol_dir / "protocol.md"
+    text = path.read_text() if path.exists() else ""
+    if not text.strip() or text.strip() == PROTOCOL_TEMPLATES[project.config.review.type].strip():
+        raise ValueError("write protocol/protocol.md first (the review question and the eligibility criteria): "
+                         "the prompts are drafted from it")
+    return text
+
+
+def draft_prompts(project: Project, client: LLMClient) -> list[str]:
+    """The AI drafts protocol/prompts/abstract.md and fulltext.md from protocol.md, with the
+    instructions of protocol/prompts/drafting.md; the team then reads and edits them before the lock
+    (after the lock: then amends it). Earlier versions are kept in protocol/prompts/previous/.
+    A draft whose criteria do not check out is sent back once with the problem. Returns the files
+    written."""
+    kind = project.config.review.type
+    messages = [{"role": "system", "content": drafting_instructions(project)},
+                {"role": "user", "content": "The protocol:\n\n" + protocol_text(project)}]
+    for attempt in (1, 2):
+        out = client.complete(LLMRequest(DRAFT_OPERATION, messages, output=DraftedPrompts)).output
+        try:
+            cl.screening_tasks_from_prompts(out.abstract, out.fulltext)
+            break
+        except ValueError as e:
+            if attempt == 2:
+                raise ValueError(f"the AI's draft does not check out ({e}); try again, or write the prompts "
+                                 "yourself") from e
+            messages += [{"role": "assistant", "content": out.model_dump_json()},
+                         {"role": "user", "content": f"The draft does not check out: {e}. Correct it and give "
+                                                     "both prompts again."}]
+    d, stamp = project.protocol_dir / "prompts", datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
+    written = []
+    for stage, text in (("abstract", out.abstract), ("fulltext", out.fulltext)):
+        path = d / f"{stage}.md"
+        if path.exists() and path.read_text().strip() != PROMPT_TEMPLATES[kind][stage].strip():
+            keep = d / "previous" / f"{stage}-{stamp}.md"
+            keep.parent.mkdir(parents=True, exist_ok=True)
+            keep.write_text(path.read_text())
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text.strip() + "\n")
+        written.append(f"protocol/prompts/{stage}.md")
+    audit(project, "protocol draft-prompts", files=written)
+    return written
+
+
+def prompts_are_templates(project: Project) -> bool:
+    kind = project.config.review.type
+    d = project.protocol_dir / "prompts"
+    return all(not (d / f"{s}.md").exists() or (d / f"{s}.md").read_text().strip() == t.strip()
+               for s, t in PROMPT_TEMPLATES[kind].items())
 
 
 def versions(project: Project) -> list[ProtocolVersion]:
@@ -149,11 +274,24 @@ class ProtocolStage:
     def state(self, project: Project) -> StageState:
         v = current(project)
         if v is None:
+            lock = Action("litreview protocol lock", "screening cannot start before the protocol is locked (R1)")
+            old = _screening_names(project) == ["criteria.md"]
+            if not old and project.config.protocol.prompts == "ai":
+                try:
+                    protocol_text(project)
+                except ValueError:
+                    return StageState("in-progress", "not locked; protocol.md is still the template", [
+                        Action("edit protocol/protocol.md", "the review question and eligibility criteria; the AI "
+                                                            "drafts the screening prompts from it")])
+                draft = Action("litreview protocol draft-prompts", "the AI drafts both screening prompts from "
+                                                                   "protocol.md")
+                if prompts_are_templates(project):
+                    return StageState("in-progress", "not locked; the screening prompts are not written yet", [draft])
+                return StageState("in-progress", "not locked: read and edit the AI's prompts, then lock", [
+                    Action("edit protocol/prompts/abstract.md and protocol/prompts/fulltext.md"), lock, draft])
             names = [f"protocol/{f}" for f in ["protocol.md", *_screening_names(project)]]
             files = ", ".join(names[:-1]) + " and " + names[-1]
-            return StageState("in-progress", "not locked", [
-                Action(f"edit {files}"),
-                Action("litreview protocol lock", "screening cannot start before the protocol is locked (R1)")])
+            return StageState("in-progress", "not locked", [Action(f"edit {files}"), lock])
         details = [f"v{x.version} {x.locked_at[:10]}: {x.reason}" for x in versions(project)]
         if changed_since_lock(project):
             return StageState("failed", f"protocol files or settings changed since v{v.version}",

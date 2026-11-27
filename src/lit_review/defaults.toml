@@ -15,6 +15,9 @@ seed = 42
 
 [protocol]
 registration = ""                # e.g. an OSF id; empty is a deviation (PRISMA-ScR item 5)
+prompts = "ai"                   # ai: the AI drafts the two screening prompts from protocol.md
+                                 #   (litreview protocol draft-prompts), then the team edits them
+                                 # manual: the team writes them from the templates
 
 [implementations]                # "module:function"; each function takes the Config
 classifier = "lit_review.impl.classifiers:classifier"   # returns a LitKit Classifier
@@ -40,6 +43,7 @@ extraction = "single"            # dual: models A and B; when they disagree or e
 "extraction.extractor_a" = "claude_haiku_4_5"
 "extraction.extractor_b" = "gemini_2_5_flash"
 "extraction.judge" = "claude_sonnet_4_6"
+"protocol.prompts" = "claude_sonnet_4_6"        # drafts the screening prompts from protocol.md
 
 # ---------------------------------------------------------------- abstract screening
 [stages.abstract.calibration]    # pilot: both reviewers, same papers, independent
@@ -51,6 +55,7 @@ agreement_threshold = 0.75       # JBI: start screening at >= 75% agreement
 gate_on = "latest"               # latest (the latest round must pass) | pooled (all rounds together)
 
 [stages.abstract.validation]     # AI against human consensus, before the full run
+required = false                 # team: optional; true = the full run waits for a passed validation
 size = 100                       # team (2026 review size)
 reviewers_per_paper = 2          # 2: both reviewers label every paper, disagreements adjudicated
 blind = true
@@ -75,6 +80,7 @@ agreement_threshold = 0.75
 gate_on = "latest"
 
 [stages.fulltext.validation]
+required = false
 size = 80                        # team (2026 review size)
 reviewers_per_paper = 2
 blind = true

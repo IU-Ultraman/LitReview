@@ -45,18 +45,18 @@ LitReview folder (git ignores `reviews/`), and `--project <name>` finds it there
 (`./x`, `~/x`, `/x`, `a/b`) to put a project anywhere else, or set `LITREVIEW_HOME` to change
 the default folder.
 
-## The window (GUI)
+## The window (GUI, in the browser)
 
-Instead of typing commands, the operator can use the window: every stage on the left with its
+Instead of typing commands, the operator can use the window, a page in the browser served from
+this computer only (127.0.0.1): every stage on the left with its
 state, the selected stage on the right with its next step highlighted and every action as a
 button; each button asks for what it needs (files, search strategy, round, ...) and runs the same
 `litreview` command, its output in the log at the bottom. The toolbar imports returned sheets,
 opens the sheets to send, makes the reports and exports the results.
 
 ```bash
-uv sync --extra gui
 uv run litreview gui                      # opens the last project, or: --project <name or folder>
-# NixOS: nix-shell --run "uv run --extra gui litreview gui"   (shell.nix provides Qt's libraries)
+# --port 8765 (default), --no-browser: only print the address; Ctrl+C stops it
 ```
 
 ## The one command to remember
@@ -112,7 +112,14 @@ Then edit three files:
   1. ...                      <- FT1
   ```
 
+With `[protocol] prompts = "ai"` (the default) the AI drafts the two screening prompts
+(`protocol/prompts/abstract.md`, `fulltext.md`: the criteria I1.., E1.., FT1.., decision rules and
+examples) from `protocol.md`; read and edit them, then lock (`prompts = "manual"`: write them
+yourself from the templates). The AI key: `OPENROUTER_API_KEY` in the environment or a `.env`, or
+the GUI's Review settings (kept in `~/.config/litreview/keys.env`, never in the project).
+
 ```bash
+litreview protocol draft-prompts         # model: [llm.models] "protocol.prompts"; earlier prompts go to protocol/prompts/previous/
 litreview protocol lock
 ```
 
@@ -142,7 +149,7 @@ hold.
 ```bash
 litreview calibrate new abstract         # draws 25 papers; one sheet per reviewer in sheets/outbox/
 # reviewers fill their sheets (see "Filling a sheet") and return them, e.g. to sheets/inbox/
-litreview import sheets/inbox/abstract-calibration-1-Zhaohui.csv sheets/inbox/abstract-calibration-1-Qinglin.csv
+litreview import                         # every sheet in sheets/inbox (or name them); imported ones move to sheets/imported/
 litreview adjudicate abstract            # if they disagree: a sheet for the adjudicator
 litreview import sheets/inbox/abstract-adjudication-01.csv
 ```
@@ -151,7 +158,8 @@ A round passes at κ ≥ 0.80 and agreement ≥ 75%. Repeat `calibrate new abstr
 latest round passes and there are at least two rounds. If a round fails, discuss the
 disagreements; if the criteria need changing, `protocol amend`, then draw a new round.
 
-**b. Validation** (the AI against the two reviewers' consensus):
+**b. Validation** (optional by default: the AI against the two reviewers' consensus;
+`[stages.abstract.validation] required = true` makes the full run wait for it):
 
 ```bash
 litreview validate new abstract          # draws 100 new papers; sheets for both reviewers
@@ -166,7 +174,7 @@ and run `validate run-ai abstract` again.
 **c. Full run:**
 
 ```bash
-litreview screen run abstract            # the AI screens every record; refuses unless a and b passed
+litreview screen run abstract            # the AI screens every record; refuses unless a passed (and b, if required)
 litreview screen export abstract         # sheets for the people the human policy asks for
 litreview import sheets/inbox/abstract-screening-01-*.csv
 litreview adjudicate abstract            # disagreements, then import the adjudicator's sheet

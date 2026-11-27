@@ -1,1 +1,1 @@
-"""The LitReview GUI (PySide6, optional: `uv sync --extra gui`)."""
+"""The LitReview window in the browser: `litreview gui` (server.py, static/index.html)."""

@@ -28,6 +28,7 @@ class Calibration(_Model):
 
 
 class Validation(_Model):
+    required: bool  # the full run waits for a passed validation; otherwise it is optional
     size: int = Field(ge=1)
     reviewers_per_paper: Literal[1, 2]
     blind: bool
@@ -89,6 +90,7 @@ class ReviewSettings(_Model):
 
 class ProtocolSettings(_Model):
     registration: str
+    prompts: Literal["ai", "manual"]  # who writes the first draft of the screening prompts
 
 
 class Implementations(_Model):

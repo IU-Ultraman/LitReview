@@ -83,13 +83,13 @@ def upload_folder(project: Project, folder: Path, *, run_id: str) -> tuple[list[
     return uploaded, skipped, unmatched
 
 
-TO_FIND = "fulltexts-to-find.csv"  # in sheets/outbox
+TO_FIND = "to-find.csv"  # in fulltexts/
 
 
 def to_find(project: Project) -> tuple[Path, int]:
-    """Writes sheets/outbox/fulltexts-to-find.csv: the papers whose full text is sought and not
-    retrieved yet, by number, with a link to look for it; save each as <number>.pdf in one
-    folder, then upload the folder. Returns the file and the number of papers."""
+    """Writes fulltexts/to-find.csv: the papers whose full text is sought and not retrieved yet,
+    by number, with a link to look for it; save each as fulltexts/<number>.pdf, then upload the
+    folder. Returns the file and the number of papers."""
     rs, ns = prep.retrievals(project.data), prep.numbers(project.data)
     papers = {p.paper_id: p for p in prep.papers(project.data)}
     rows = []
@@ -105,8 +105,8 @@ def to_find(project: Project) -> tuple[Path, int]:
             status = f"not retrieved ({prep.not_retrieved_reason(r) or 'no reason'})"
         rows.append([ns[pid], f"{ns[pid]}.pdf", pid, p.title, p.year or "", p.doi or "", link, status])
     rows.sort()
-    path = project.root / "sheets" / "outbox" / TO_FIND
-    path.parent.mkdir(parents=True, exist_ok=True)
+    project.folders()
+    path = project.fulltexts / TO_FIND
     with path.open("w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
         w.writerow(["number", "save as", "paper_id", "title", "year", "doi", "link", "status"])
@@ -183,7 +183,7 @@ class RetrievalStage:
             return StageState("in-progress", f"{c['not sought yet']:,} full texts not sought yet", [
                 Action("litreview fulltext retrieve"),
                 Action("litreview fulltext list", "the missing full texts by number"),
-                Action("litreview fulltext upload-folder <folder>", "files named <number>.pdf"),
+                Action("litreview fulltext upload-folder", "the files in fulltexts/, named <number>.pdf"),
                 Action("litreview fulltext unavailable <paper> --reason <reason>", f"reasons: {', '.join(REASONS)}")],
                 details=details)
         if c.get("needs_upload"):
@@ -191,7 +191,7 @@ class RetrievalStage:
                              if p in want and r.status == "needs_upload")
             return StageState("waiting-for-people", f"{len(missing):,} full texts need an upload", [
                 Action("litreview fulltext list", "the missing full texts by number"),
-                Action("litreview fulltext upload-folder <folder>", "files named <number>.pdf"),
+                Action("litreview fulltext upload-folder", "the files in fulltexts/, named <number>.pdf"),
                 Action("litreview fulltext unavailable <paper> --reason <reason>", f"reasons: {', '.join(REASONS)}")],
                 waiting_for=missing[:20], details=details)
         if c.get("retrieved, not parsed"):

@@ -48,10 +48,12 @@ parsers = "conftest:make_parsers"
 [stages.abstract.calibration]
 round_size = 8
 [stages.abstract.validation]
+required = true
 size = 8
 [stages.fulltext.calibration]
 round_size = 6
 [stages.fulltext.validation]
+required = true
 size = 6
 """
 
@@ -184,8 +186,7 @@ def test_protocol_lock_and_amend(tmp_path, capsys):
     main(["init", str(root), "--type", "scoping"])
     ok(root, "status")  # a new project: every stage reports, nothing fails
     ok(root, "report")
-    assert ("next: edit protocol/protocol.md, protocol/prompts/abstract.md and protocol/prompts/fulltext.md"
-            in capsys.readouterr().out)
+    assert "next: edit protocol/protocol.md" in capsys.readouterr().out  # first the protocol; the AI drafts the prompts
     assert cli(root, "protocol", "lock") == 1  # the prompts are still the templates
     assert "still the template" in capsys.readouterr().err
     write_prompts(root)
@@ -209,6 +210,49 @@ def test_protocol_lock_and_amend(tmp_path, capsys):
     (root / "protocol" / "prompts" / "abstract.md").write_text(PROMPTS["fulltext"] + "I2. HUMANS. x\n")
     assert cli(root, "protocol", "amend", "--reason", "x") == 1
     assert "belong to prompts/fulltext.md" in capsys.readouterr().err
+
+
+def test_the_ai_drafts_the_screening_prompts_from_the_protocol(tmp_path):
+    from litkit.llm import LLMResponse
+
+    from lit_review.core.project import Project
+    from lit_review.stages import protocol
+    root = tmp_path / "r"
+    main(["init", str(root), "--type", "scoping"])
+    p = Project.open(root)
+    asked = []
+
+    class FakeAI:  # first a draft whose criteria differ, then a good one
+        def complete(self, request):
+            asked.append(request)
+            bad = len(asked) == 1
+            return LLMResponse(output=request.output(abstract=PROMPTS["abstract"] + ("I2. EXTRA. x\n" if bad else ""),
+                                                     fulltext=PROMPTS["fulltext"]))
+    with pytest.raises(ValueError, match="protocol.md first"):
+        protocol.draft_prompts(p, FakeAI())  # nothing to draft from yet
+    (root / "protocol" / "protocol.md").write_text("# Protocol\n\n## Review question\nAdults with asthma.\n")
+    assert stage_state(root, "protocol").actions[0].command == "litreview protocol draft-prompts"
+    (root / "protocol" / "prompts" / "abstract.md").write_text("my own edits\n")
+    assert protocol.draft_prompts(p, FakeAI()) == ["protocol/prompts/abstract.md", "protocol/prompts/fulltext.md"]
+    assert len(asked) == 2 and "the inclusion criteria differ" in asked[1].messages[-1]["content"]  # sent back once
+    assert "Adults with asthma" in asked[0].messages[1]["content"] and asked[0].operation == "protocol.prompts"
+    assert (root / "protocol" / "prompts" / "abstract.md").read_text().strip() == PROMPTS["abstract"].strip()
+    kept = list((root / "protocol" / "prompts" / "previous").iterdir())
+    assert [f.read_text() for f in kept] == ["my own edits\n"]  # the team's edits are kept
+    st = stage_state(root, "protocol")
+    assert st.actions[0].command.startswith("edit protocol/prompts/abstract.md") and st.actions[1].command == \
+        "litreview protocol lock"
+    ok(root, "protocol", "lock")
+
+    # after the lock too, with the team's own instructions (notes left out, placeholders filled)
+    drafting = root / "protocol" / "prompts" / "drafting.md"
+    assert "precision first" in drafting.read_text()  # written with the default the first time
+    drafting.write_text("<!-- a note -->\nOur rules for a {kind} review ({frame}).\n")
+    asked.clear()
+    protocol.draft_prompts(p, FakeAI())
+    assert asked[0].messages[0]["content"] == "Our rules for a scoping review (PCC: population, concept, context)."
+    drafting.write_text("")  # emptied: the default again
+    assert "precision first" in protocol.drafting_instructions(p)
 
 
 def test_an_older_project_screens_with_criteria_md(tmp_path):
@@ -508,6 +552,24 @@ def extract(root: Path, capsys) -> None:
     assert (float(size["min"]), float(size["max"]), int(size["reported"])) == (sizes[0], sizes[-1], len(sizes))
     assert sy.results_text(p).startswith(f"{len(table)} sources of evidence were included")
     assert "Characteristics of the included sources" in (root / "reports" / "synthesis.html").read_text()
+
+
+def test_validation_is_optional_and_import_reads_the_inbox(root):
+    (root / "review.toml").write_text(SETTINGS.replace("required = true", "required = false"))
+    assert cli(root, "screen", "run", "abstract") == 1  # calibration stays required
+    before = outbox(root)
+    ok(root, "calibrate", "new", "abstract")
+    for s in new_sheets(root, before):
+        answer(root, s)  # filled into sheets/inbox
+    (root / "sheets" / "inbox" / "notes.csv").write_text("a,b\n1,2\n")
+    assert cli(root, "import") == 1  # every sheet in sheets/inbox; the one that is no sheet is refused
+    assert [f.name for f in (root / "sheets" / "inbox").iterdir()] == ["notes.csv"]  # the others moved away
+    assert len(list((root / "sheets" / "imported").iterdir())) == 2
+    (root / "sheets" / "inbox" / "notes.csv").unlink()
+    calibrate(root, "abstract")
+    st = stage_state(root, "abstract")
+    assert st.actions[0].command == "litreview screen run abstract"  # no validation set needed
+    ok(root, "screen", "run", "abstract")
 
 
 def test_failed_gate_blocks_the_run_unless_forced(root, capsys):

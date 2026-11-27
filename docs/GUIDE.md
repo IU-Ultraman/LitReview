@@ -70,7 +70,8 @@ model, run `validate run-ai` again; after changing extraction's, pilot again. Th
 | 10 | Meta-analysis, certainty (systematic) | `effects ...`, `certainty ...` | chart the effect data; rate GRADE | synthesis, certainty (12-15) |
 | 11 | Writing up | `report`, `export` | check the Methods and Results text | flow diagram, Methods, Results |
 
-Everything below can also be done in the window, `litreview gui` (README: "The window"): the
+Everything below can also be done in the window, `litreview gui` (a page in the browser; README:
+"The window"): the
 stages, their next step and every action as buttons; the commands are shown here because the
 window runs exactly these.
 

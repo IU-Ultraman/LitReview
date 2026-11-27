@@ -232,6 +232,21 @@ class Project:
     def reports(self) -> Path:
         return self.root / "reports"
 
+    @property
+    def searches(self) -> Path:
+        """Database exports to import: put them here; imported ones move to searches/imported/."""
+        return self.root / "searches"
+
+    @property
+    def fulltexts(self) -> Path:
+        """Full texts found by hand, named <paper number>.pdf, and the list of the ones to find."""
+        return self.root / "fulltexts"
+
+    def folders(self) -> None:
+        """The folders people put files in (made for a project older than them too)."""
+        for d in (self.outbox, self.inbox, self.searches, self.fulltexts):
+            d.mkdir(parents=True, exist_ok=True)
+
     def rel(self, path: Path) -> str:
         """A path as shown to the user: relative to the project folder when inside it."""
         try:
@@ -260,8 +275,9 @@ def init(root: Path, review_type: str) -> Project:
         if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(template)
-    for d in (project.outbox, project.inbox, project.reports, project.data):
+    for d in (project.reports, project.data):
         d.mkdir(parents=True, exist_ok=True)
+    project.folders()
     return project
 
 

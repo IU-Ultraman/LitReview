@@ -10,7 +10,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 from lit_review import preparation as prep
-from lit_review.core import sheets
+from lit_review.core import keys, sheets
 from lit_review.core.agreement import kappa_text
 from lit_review.core.config import implementation
 from lit_review.core.project import REVIEW_TYPES, Project, audit, init, locate
@@ -60,11 +60,9 @@ def cmd_init(a, _):
 
 
 def cmd_gui(a, _):
-    try:
-        from lit_review.gui.app import main as gui
-    except ImportError as e:
-        raise ValueError(f"the GUI needs PySide6: uv sync --extra gui (NixOS: nix-shell, see shell.nix) ({e})") from e
-    gui(None if a.project == "." and not (Path(".") / "review.toml").exists() else a.project)
+    from lit_review.gui.server import main as gui
+    gui(None if a.project == "." and not (Path(".") / "review.toml").exists() else a.project,
+        port=a.port, browser=not a.no_browser)
 
 
 def cmd_status(_, p):
@@ -77,6 +75,19 @@ def cmd_next(_, p):
 
 
 def cmd_protocol(a, p):
+    if a.action == "draft-prompts":
+        from litkit.llm import LLMError
+
+        from lit_review.impl import llm
+        try:
+            files = protocol.draft_prompts(p, llm.client(p.config))
+        except LLMError as e:
+            raise ValueError(f"the AI could not be reached: {e}") from e
+        print(f"the AI wrote {' and '.join(files)} from protocol/protocol.md (model "
+              f"{p.config.llm.model_for(protocol.DRAFT_OPERATION)}).\n"
+              "next: read and edit both prompts (the criteria, the rules, the examples), then "
+              + ("amend the protocol (it is locked)" if protocol.current(p) else "lock the protocol"))
+        return
     v = protocol.lock(p) if a.action == "lock" else protocol.amend(p, a.reason or "")
     print(f"protocol v{v.version} locked; task versions: {v.task_hashes}")
 
@@ -112,9 +123,15 @@ def cmd_search(a, p):
         return
     if not a.file or not a.date or a.round is None:
         raise ValueError("search add needs the export file, --round and --date (when the search ran)")
-    r = identification.add_search(p, implementation(p.config, "search_importer"), Path(a.file), source=a.source,
+    path = Path(a.file)
+    if not path.exists() and (p.searches / a.file).exists():  # a file in searches/, by its name
+        path = p.searches / a.file
+    r = identification.add_search(p, implementation(p.config, "search_importer"), path, source=a.source,
                                   query=a.query or "", run_at=date.fromisoformat(a.date), search_round=a.round,
                                   run_id=_run_id("search"), other=a.other)
+    if path.resolve().parent == p.searches.resolve():  # searches/ keeps only what is still to import
+        (p.searches / "imported").mkdir(exist_ok=True)
+        path.replace(p.searches / "imported" / path.name)
     later = "" if (a.query or "").strip() else " (no search strategy yet: litreview search strategy ...)"
     print(f"round {a.round}, {r.run.source}: {len(r.papers):,} records{later}; next: litreview dedup")
 
@@ -192,15 +209,33 @@ def cmd_judged(a, p):
 
 
 def cmd_import(a, p):
-    for f in a.files:
-        record, rows = sheets.read(p, Path(f))
-        if record.stage in sheets.JUDGED:
-            n = _judged(record.stage).import_rows(p, record, rows)
-        elif record.stage == "extraction":
-            n = extraction.import_rows(p, record, rows)
-        else:
-            n = ScreeningStage(record.stage).import_rows(p, record, rows)
+    """The given sheets, or every sheet in sheets/inbox; a sheet imported from sheets/inbox moves
+    to sheets/imported/, so the inbox holds only what is still to import. A sheet with errors
+    stays where it is, its errors listed; the others are imported."""
+    files = [Path(f) for f in a.files] or sorted(f for f in p.inbox.glob("*.csv") if f.is_file())
+    if not files:
+        print("nothing to import: put the filled sheets in sheets/inbox/")
+        return
+    done, errors = p.root / "sheets" / "imported", []
+    for f in files:
+        try:
+            record, rows = sheets.read(p, f)
+            if record.stage in sheets.JUDGED:
+                n = _judged(record.stage).import_rows(p, record, rows)
+            elif record.stage == "extraction":
+                n = extraction.import_rows(p, record, rows)
+            else:
+                n = ScreeningStage(record.stage).import_rows(p, record, rows)
+        except ValueError as e:
+            errors.append(str(e) if str(e).startswith(str(f)) else f"{f.name}: {e}")
+            continue
         print(f"{record.sheet}: {n} judgments from {record.reviewer}")
+        if f.resolve().parent == p.inbox.resolve():
+            done.mkdir(parents=True, exist_ok=True)
+            f.replace(done / f.name)
+    if errors:
+        raise ValueError(f"{len(errors)} sheet(s) not imported (fix them in sheets/inbox and import again):\n"
+                         + "\n".join(errors))
 
 
 def cmd_withdraw(a, p):
@@ -225,16 +260,17 @@ def cmd_fulltext(a, p):
         retrieval.upload(p, pid, Path(a.paper[1]), run_id=rid)
         print(f"{pid}: uploaded")
     elif a.action == "upload-folder":
-        if len(a.paper) != 1:
-            raise ValueError("fulltext upload-folder needs one folder")
-        up, skipped, unmatched = retrieval.upload_folder(p, Path(a.paper[0]), run_id=rid)
+        if len(a.paper) > 1:
+            raise ValueError("fulltext upload-folder takes one folder (default: fulltexts/ of the project)")
+        p.folders()
+        up, skipped, unmatched = retrieval.upload_folder(p, Path(a.paper[0]) if a.paper else p.fulltexts, run_id=rid)
         ns = prep.numbers(p.data)
         print(f"{len(up)} full texts uploaded" + (f": {', '.join(str(ns[x]) for x in up)}" if up else ""))
         if skipped:
             print(f"{len(skipped)} skipped, they already have a full text: {', '.join(str(ns[x]) for x in skipped)}")
         if unmatched:
             print(f"{len(unmatched)} files name no paper whose full text is sought (name each by the paper's "
-                  f"number, e.g. 12.pdf; see sheets/outbox/{retrieval.TO_FIND}):\n  "
+                  f"number, e.g. 12.pdf; see fulltexts/{retrieval.TO_FIND}):\n  "
                   + "\n  ".join(f.name for f in unmatched))
         rs = prep.retrievals(p.data)
         left = sorted(ns[x] for x in retrieval.sought(p) if x not in rs or rs[x].status == "needs_upload")
@@ -243,7 +279,8 @@ def cmd_fulltext(a, p):
     elif a.action == "list":
         path, n = retrieval.to_find(p)
         print(f"{n} full texts to find: {path.relative_to(p.root)}\n"
-              "save each as <number>.pdf in one folder, then upload the folder (litreview fulltext upload-folder)")
+              "save each in fulltexts/ as <number>.pdf (e.g. fulltexts/12.pdf), then upload them "
+              "(litreview fulltext upload-folder)")
     elif a.action == "unavailable":
         done = retrieval.unavailable_many(p, [retrieval.paper_id(p, x) for x in a.paper], a.reason, run_id=rid,
                                           note=a.note or "")
@@ -305,13 +342,16 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--type", choices=["scoping", "systematic"],
                    help="scoping (JBI, PRISMA-ScR) or systematic (PRISMA 2020); asked if not given")
     s.set_defaults(func=cmd_init, needs_project=False)
-    s = sub.add_parser("gui", help="the window: every stage, its next step and actions (needs: --extra gui)")
+    s = sub.add_parser("gui", help="the window in the browser: every stage, its next step and actions")
+    s.add_argument("--port", type=int, default=8765, help="(another free port if this one is in use)")
+    s.add_argument("--no-browser", action="store_true", help="do not open the browser; just print the address")
     s.set_defaults(func=cmd_gui, needs_project=False)
     sub.add_parser("status", help="every stage, what it waits for, the next command").set_defaults(func=cmd_status)
     sub.add_parser("next", help="the next command only").set_defaults(func=cmd_next)
 
-    s = sub.add_parser("protocol", help="lock the protocol, or amend it with a reason")
-    s.add_argument("action", choices=["lock", "amend"])
+    s = sub.add_parser("protocol", help="draft-prompts (the AI writes the screening prompts from protocol.md), "
+                       "lock the protocol, or amend it with a reason")
+    s.add_argument("action", choices=["draft-prompts", "lock", "amend"])
     s.add_argument("--reason")
     s.set_defaults(func=cmd_protocol)
 
@@ -357,8 +397,9 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("stage", choices=STAGES)
     s.set_defaults(func=cmd_adjudicate)
 
-    s = sub.add_parser("import", help="read filled sheets back")
-    s.add_argument("files", nargs="+")
+    s = sub.add_parser("import", help="read filled sheets back (default: all of sheets/inbox)")
+    s.add_argument("files", nargs="*", help="default: every sheet in sheets/inbox (imported ones move to "
+                   "sheets/imported/)")
     s.set_defaults(func=cmd_import)
 
     s = sub.add_parser("withdraw", help="withdraw a sent sheet nobody has returned (its rows are sent again)")
@@ -401,6 +442,7 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    keys.load()
     a = parser().parse_args(argv)
     try:
         if getattr(a, "needs_project", True):

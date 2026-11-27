@@ -28,14 +28,13 @@ source .venv/bin/activate      # 在 LitReview 目录里执行；之后 `litrevi
 
 项目放在哪：`litreview init <名字>` 只给名字时，建在 LitReview 目录下的 `reviews/<名字>`（git 不跟踪 `reviews/`），`--project <名字>` 也到那里找。给一个路径（`./x`、`~/x`、`/x`、`a/b`）就建在指定位置；设置环境变量 `LITREVIEW_HOME` 可以改默认文件夹。
 
-## 图形界面（GUI）
+## 图形界面（GUI，在浏览器里）
 
-操作员也可以不敲命令，直接用窗口：左边列出所有阶段和状态；右边是选中阶段的详情，下一步会高亮，每个操作都是一个按钮。点按钮会弹出表单填参数（文件、检索式、轮次等），然后运行对应的 `litreview` 命令，输出显示在下方的日志里。工具栏可以导入交回的表、打开要发出的表、生成报告、导出结果。一步步的操作见 [docs/GUI.zh.md](docs/GUI.zh.md)。
+操作员也可以不敲命令，直接用窗口。窗口是浏览器里的一个网页，只在本机运行（127.0.0.1）：左边列出所有阶段和状态；右边是选中阶段的详情，下一步会高亮，每个操作都是一个按钮。点按钮会弹出表单填参数（文件、检索式、轮次等），然后运行对应的 `litreview` 命令，输出显示在下方的日志里。工具栏可以导入交回的表、打开要发出的表、生成报告、导出结果。一步步的操作见 [docs/GUI.zh.md](docs/GUI.zh.md)。
 
 ```bash
-uv sync --extra gui
 uv run litreview gui                      # 打开上次的项目；或者 --project <名字或文件夹>
-# NixOS：nix-shell --run "uv run --extra gui litreview gui"   （shell.nix 提供 Qt 需要的系统库）
+# --port 8765（默认）；--no-browser 只打印地址；Ctrl+C 停止
 ```
 
 ## 最需要记住的命令

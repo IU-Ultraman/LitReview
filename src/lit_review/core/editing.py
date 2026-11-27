@@ -1,6 +1,6 @@
 """The main settings of review.toml as a form (used by the GUI), read into values and written
-back. No Qt here, so it is tested without a display. review.toml keeps its comments and every
-other setting (tomlkit); a change is checked against the settings schema before it is written.
+back. review.toml keeps its comments and every other setting (tomlkit); a change is checked
+against the settings schema before it is written.
 """
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ class Setting:
     label: str
     kind: Literal["text", "names", "fields", "choice", "model", "bool", "int", "float"] = "text"
     choices: tuple = ()  # a choice (or an int with fixed values)
+    labels: tuple = ()  # what the form shows for each choice (default: the choice itself)
     help: str = ""
     group: str = "Review"  # a heading within the tab
     systematic: bool | None = None  # only for this type of review (None: both)
@@ -63,6 +64,9 @@ def _screening(stage: str) -> list[Setting]:
         cal("agreement_threshold", "Agreement at least", "float", help_="JBI: start screening at 75% agreement."),
         cal("gate_on", "Passes on", "choice", ("latest", "pooled"),
             "latest: the latest round must pass; pooled: all rounds together."),
+        val("required", "Required before the AI screens every record", "bool",
+            help_="Off (the default): validation is optional; the AI screens every record once calibration has "
+                  "passed. On: the full run waits until the AI has passed the validation set."),
         val("size", "Validation papers", "int"),
         val("reviewers_per_paper", "Reviewers per paper", "int", (1, 2),
             "2: both reviewers label every paper and their disagreements are adjudicated."),
@@ -143,6 +147,15 @@ SETTINGS = [
     Setting(("review", "adjudicator"), "Adjudicator", help="The third person who decides disagreements."),
     Setting(("protocol", "registration"), "Registration",
             help="e.g. OSF: 10.17605/OSF.IO/XXXXX or a PROSPERO id; empty is listed as a deviation."),
+    Setting(("protocol", "prompts"), "Who writes them", "choice", ("ai", "manual"),
+            ("The AI, from protocol.md (you then edit them)", "We write them ourselves"),
+            group="Screening prompts",
+            help="The screening prompts are the instructions the AI screens each paper with: the inclusion and "
+                 "exclusion criteria, decision rules and examples (protocol/prompts/abstract.md and fulltext.md). "
+                 "The AI: once protocol/protocol.md is written, Protocol: \"AI writes the screening prompts\" "
+                 "drafts both; you read and edit them before the lock. Ourselves: you fill in the templates."),
+    Setting(("llm", "models", "protocol.prompts"), "Model that writes them", "model", group="Screening prompts",
+            help="Used only when the AI writes them, once per draft."),
     Setting(("stages", "appraisal", "tool"), "Risk of bias tool",
             help="Its name for the Methods text, e.g. RoB 2, ROBINS-I; its domains are protocol/appraisal_tool.md.",
             systematic=True),
@@ -221,12 +234,17 @@ def write_settings(project: Project, values: dict[str, Any]) -> list[str]:
     if not changed:
         return []
     text = tomlkit.dumps(doc)
+    check_config(text)
+    path.write_text(text)
+    return changed
+
+
+def check_config(text: str) -> None:
+    """ValueError if the text is not a valid review.toml."""
     try:
         Config.model_validate(_merge(tomllib.loads(default_text()), tomllib.loads(text)))
     except Exception as e:
         raise ValueError(f"not saved: {e}") from e
-    path.write_text(text)
-    return changed
 
 
 def model_names() -> list[str]:
