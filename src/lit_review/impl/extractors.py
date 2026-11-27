@@ -240,5 +240,5 @@ class SingleExtractor(DualExtractor):
 
 
 def extractor(cfg: Config) -> SingleExtractor | DualExtractor:
-    """`[llm] strategy`: single -> SingleExtractor, dual -> DualExtractor."""
-    return (SingleExtractor if cfg.llm.strategy == "single" else DualExtractor)(llm.client(cfg))
+    """`[llm.strategy] extraction`: single -> SingleExtractor, dual -> DualExtractor."""
+    return (SingleExtractor if cfg.llm.strategy_for("extraction") == "single" else DualExtractor)(llm.client(cfg))

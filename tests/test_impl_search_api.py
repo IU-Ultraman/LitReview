@@ -96,7 +96,7 @@ def test_api_search_and_other_methods_in_a_project(tmp_path):
     from lit_review.reports import prisma
     from lit_review.stages import identification
 
-    p = init(tmp_path / "rev")
+    p = init(tmp_path / "rev", "scoping")
 
     def handler(req):
         if req.url.path.endswith("esearch.fcgi"):

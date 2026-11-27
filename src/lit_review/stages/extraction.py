@@ -350,13 +350,14 @@ def new_pilot(project: Project) -> list[Path]:
     f, cfg = _check_form(project), project.config.stages.extraction.pilot
     rounds = pilots(project)
     if rounds and not evaluate_pilot(project, rounds[-1]).complete:
-        raise ValueError(f"pilot round {rounds[-1].round} is not complete (`litreview status`)")
+        raise ValueError(f"pilot round {rounds[-1].round} is not complete: import its filled sheets, or withdraw it "
+                         "(`litreview extract pilot withdraw`)")
     if rounds and pilot_passed(project, evaluate_pilot(project, rounds[-1])):
         raise ValueError("the pilot has passed; run `litreview extract run`")
     if len(rounds) >= cfg.max_rounds:
         raise ValueError(f"{cfg.max_rounds} pilot rounds failed: revise protocol/{FORM_FILE}, then `litreview form confirm`")
     used = {p for s in sampling.samples(project, "extraction") for p in s.paper_ids}
-    n = len(sampling.samples(project, "extraction", "pilot")) + 1
+    n = len(sampling.samples(project, "extraction", "pilot", include_withdrawn=True)) + 1
     ids = sampling.draw(population(project), used, cfg.size, project.config.review.seed, f"extraction-pilot-{n}")
     if not ids:
         raise ValueError("no included study with a full text is left for a pilot")
@@ -377,6 +378,20 @@ def new_pilot(project: Project) -> list[Path]:
         paths.append(sheets.write(project, rec, rows))
     audit(project, "extract-pilot", sample=s.sample_id, papers=ids)
     return paths
+
+
+def withdraw_pilot(project: Project) -> str:
+    """Withdraws the latest pilot round while it is unfinished (e.g. drawn by mistake): it no
+    longer counts (nor toward the most rounds), its papers can be drawn again, its sheets move to
+    sheets/withdrawn/ and can no longer be imported. The round stays on record. Returns its id."""
+    _check_form(project)
+    rounds = pilots(project)
+    if not rounds or evaluate_pilot(project, rounds[-1]).complete:
+        raise ValueError("no unfinished pilot round to withdraw")
+    sid = rounds[-1].sample_id
+    moved = sheets.withdraw(project, sid, "unfinished pilot round withdrawn")
+    audit(project, "extract pilot withdraw", sample=sid, sheets_moved=moved)
+    return sid
 
 
 def _type(f: ExtractionField) -> str:
@@ -451,7 +466,7 @@ def export(project: Project) -> list[Path]:
     todo = [r for r in to_verify(project) if r.record_id not in sent]
     if not todo:
         return []
-    batch = len({s.sheet.rsplit("-", 1)[0] for s in sheets.records(project, "extraction")
+    batch = len({s.sheet.rsplit("-", 1)[0] for s in sheets.records(project, "extraction", include_withdrawn=True)
                  if s.purpose == "verification"}) + 1
     by_paper: dict[str, list[ExtractionRecord]] = defaultdict(list)
     for r in todo:
@@ -533,7 +548,7 @@ def adjudicate(project: Project) -> Path | None:
         return None
     f = {x.name: x for x in form(project).fields}
     papers = {p.paper_id: p for p in prep.papers(project.data)}
-    n = sum(1 for s in sheets.records(project, "extraction") if s.purpose == "adjudication") + 1
+    n = sum(1 for s in sheets.records(project, "extraction", include_withdrawn=True) if s.purpose == "adjudication") + 1
     rec = sheets.SheetRecord(sheet=f"extraction-adjudication-{n:02d}.csv", stage="extraction", purpose="adjudication",
                              reviewer=project.config.review.adjudicator, role="adjudicator", blind=False,
                              rows=[(p, t) for p, t, _, _ in items])
@@ -696,14 +711,16 @@ class ExtractionStage:
     name = "extraction"
 
     def state(self, project: Project) -> StageState:
+        scoping = project.config.review.type == "scoping"
+        studies, form_name = ("sources of evidence", "charting form") if scoping else ("studies", "extraction form")
         pop = population(project)
         if not pop:
-            return StageState("blocked", "no included study with a parsed full text yet")
+            return StageState("blocked", f"no included {studies} with a parsed full text yet")
         f = form(project)
         if f is None or form_changed(project):
-            what = "the form changed since it was confirmed" if f else "no confirmed extraction form"
+            what = "the form changed since it was confirmed" if f else f"no confirmed {form_name}"
             return StageState("in-progress", what, [Action(f"edit protocol/{FORM_FILE}"), Action("litreview form confirm")])
-        details = [f"form v{f.version}: {len(f.fields)} fields; {len(pop):,} included studies"]
+        details = [f"form v{f.version}: {len(f.fields)} fields; {len(pop):,} included {studies}"]
         forced = any(e.get("command") == "extract-run" and e.get("force") for e in audit_entries(project))
         rounds = pilots(project)
         for s in rounds:
@@ -723,7 +740,7 @@ class ExtractionStage:
         n_records = sum(1 for (p, _) in ai if p in pop_set)
         details.append(f"AI records: {n_records:,}; final: {len(fs):,}")
         if missing:
-            return StageState("in-progress", f"{len(missing):,} included studies without AI records",
+            return StageState("in-progress", f"{len(missing):,} included {studies} without AI records",
                               [Action("litreview extract run")], details=details)
         if todo:
             return StageState("in-progress", f"{len(todo):,} AI records to send for checking (R12)",
@@ -739,7 +756,7 @@ class ExtractionStage:
         if len(fs) < n_records:
             return StageState("waiting-for-people", f"{n_records - len(fs):,} records wait for a person",
                               details=details)
-        return StageState("done", f"{len(pop):,} studies charted ({project.rel(project.data / TABLE)})",
+        return StageState("done", f"{len(pop):,} {studies} {'charted' if scoping else 'extracted'} ({project.rel(project.data / TABLE)})",
                           details=details)
 
     def _pilot_state(self, project: Project, rounds: list[sampling.Sample]) -> StageState | None:
@@ -752,7 +769,9 @@ class ExtractionStage:
             who = ", ".join(f"{k} ({v} rows)" for k, v in r.missing.items() if v)
             return StageState("waiting-for-people", f"{what}: waiting for {who}",
                               [Action("litreview import <filled sheet>")] +
-                              ([Action("litreview extract pilot run-ai")] if r.missing_ai else []),
+                              ([Action("litreview extract pilot run-ai")] if r.missing_ai else []) +
+                              [Action("litreview extract pilot withdraw",
+                                      "or withdraw the round, if it was drawn by mistake")],
                               waiting_for=_open_sheets(project, "pilot"))
         if r.missing_ai:
             return StageState("in-progress", f"{what}: the AI has not extracted the pilot papers",

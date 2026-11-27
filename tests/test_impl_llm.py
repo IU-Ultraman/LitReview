@@ -17,7 +17,7 @@ from litkit.schemas import (
 )
 from test_workflow import calibrate, import_all, new_sheets, ok, outbox, root  # noqa: F401 (root: fixture)
 
-from lit_review.classification import screening_tasks
+from lit_review.classification import screening_tasks, screening_tasks_from_prompts
 from lit_review.core import gates, policy
 from lit_review.core.config import defaults
 from lit_review.core.project import Project
@@ -59,9 +59,13 @@ class FakeLLM:
         return [r.operation for r in self.requests]
 
 
-def v(label, confidence="high", failed=(), quote="", rationale="because"):
-    return {"label": label, "confidence": confidence, "failed_criteria": list(failed), "quote": quote,
+def v(decision, confidence="high", failed=(), unsure=False, rationale="because"):
+    return {"decision": decision, "unsure": unsure, "confidence": confidence, "failed_criteria": list(failed),
             "rationale": rationale}
+
+
+A_OPS = {r: f"abstract.{r}" for r in ("reviewer_a", "reviewer_b", "judge")}
+F_OPS = {r: f"fulltext.{r}" for r in ("reviewer_a", "reviewer_b", "judge")}
 
 
 def abstract_doc(paper=PAPER) -> Document:
@@ -96,21 +100,39 @@ def run(clf, document, task, paper=PAPER):
 
 
 def test_dual_agree():
-    llm = FakeLLM({"screening.reviewer_a": [v("include", quote="We enrolled 500 participants in a biobank.")],
-                   "screening.reviewer_b": [v("include")]})
+    llm = FakeLLM({A_OPS["reviewer_a"]: [v("include")], A_OPS["reviewer_b"]: [v("include")]})
     d = run(DualReviewerClassifier(llm), abstract_doc(), ABSTRACT)
     assert (d.labels, d.confidence, len(d.components), llm.ops()) == (["include"], 0.9, 2, [
-        "screening.reviewer_a", "screening.reviewer_b"])
-    assert d.extensions[NS]["pathway"] == "dual-agree" and d.evidence[0].text.startswith("We enrolled 500")
+        "abstract.reviewer_a", "abstract.reviewer_b"])
+    assert d.extensions[NS]["pathway"] == "dual-agree" and d.evidence == []
     assert d.provenance.producer == "dual-reviewer+judge" and d.provenance.run_id == "r1"
-    assert d.components[0].provenance.model == "fake/screening.reviewer_a"
-    assert "I1. Adults" in llm.requests[0].messages[1]["content"]  # criteria from the task
-    assert "recall matters more" in llm.requests[0].messages[0]["content"]  # abstract-stage lenience
+    assert d.components[0].provenance.model == "fake/abstract.reviewer_a"
+    system = llm.requests[0].messages[0]["content"]
+    assert "I1. Adults" in system and "recall matters" in system  # an older task: built-in rules, criteria
+    assert '"include" or "exclude"' in system and "unsure:" in system  # the output asked for
+
+
+def test_a_prompt_is_given_to_the_model_whole():
+    a = "Screen abstracts.\n\nI1. ADULTS. Adults only.\n  I1a. detail\n\nE1. ANIMALS. Animal studies.\n"
+    f = "Screen full texts.\n\n**I1. ADULTS** verified\n- **E1. ANIMALS.** in the methods\n- **FT1. NO DATA.** none\n"
+    abstract, fulltext = screening_tasks_from_prompts(a, f)
+    assert [(c.id, c.text) for c in abstract.criteria] == [("I1", "ADULTS. Adults only."), ("E1", "ANIMALS. Animal studies.")]
+    assert [c.id for c in fulltext.criteria] == ["I1", "E1", "FT1"] and fulltext.reasons_required_for == ["exclude"]
+    llm = FakeLLM({F_OPS["reviewer_a"]: [v("exclude", failed=["FT1", "E1"])]})
+    d = run(LLMClassifier(llm), fulltext_doc({"Methods": "Mice only."}), fulltext)
+    system, user = (m["content"] for m in llm.requests[0].messages)
+    assert system.startswith("Screen full texts.") and "OUTPUT" in system and "FT) first" in system
+    assert "recall matters" not in system and "Mice only." in user
+    assert (d.labels, d.failed_criteria) == (["exclude"], ["FT1", "E1"])  # the main reason first
+    with pytest.raises(ValueError, match="inclusion criteria differ"):
+        screening_tasks_from_prompts(a, "I2. OTHER. x\nE1. ANIMALS. x\n")
+    with pytest.raises(ValueError, match="belong to prompts/fulltext.md"):
+        screening_tasks_from_prompts(f, f)
 
 
 def test_dual_reconcile():
-    llm = FakeLLM({"screening.reviewer_a": [v("include"), v("include")],
-                   "screening.reviewer_b": [v("exclude", "low", ["E1"], rationale="maybe mice"), v("include")]})
+    llm = FakeLLM({A_OPS["reviewer_a"]: [v("include"), v("include", "medium")],
+                   A_OPS["reviewer_b"]: [v("exclude", "low", ["E1"], True, "maybe mice"), v("include", "medium")]})
     d = run(DualReviewerClassifier(llm), abstract_doc(), ABSTRACT)
     assert (d.labels, d.confidence, d.extensions[NS]["pathway"], len(d.components)) == (
         ["include"], 0.9, "dual-reconciled", 4)
@@ -119,73 +141,75 @@ def test_dual_reconcile():
         "reviewer_a", "reviewer_b", "reviewer_a_reconsidered", "reviewer_b_reconsidered"]
 
 
-def test_dual_judge():
-    llm = FakeLLM({"screening.reviewer_a": [v("include")] * 2,
-                   "screening.reviewer_b": [v("exclude", failed=["E1: animals"])] * 2,
-                   "screening.judge": [v("exclude", failed=["E1"])]})
+def test_a_person_checks_the_judge():
+    llm = FakeLLM({A_OPS["reviewer_a"]: [v("include")] * 2,
+                   A_OPS["reviewer_b"]: [v("exclude", failed=["E1: animals"])] * 2,
+                   A_OPS["judge"]: [v("exclude", failed=["E1"])]})
     d = run(DualReviewerClassifier(llm), abstract_doc(), ABSTRACT)
-    assert (d.labels, d.failed_criteria, d.confidence, d.extensions[NS]["pathway"], len(d.components)) == (
-        ["exclude"], ["E1"], 0.9, "judge", 5)
+    assert (d.labels, d.confidence, d.extensions[NS]["pathway"], len(d.components)) == (["unsure"], 0.5, "judge", 5)
+    assert (d.extensions[NS]["leaning"], d.extensions[NS]["unsure_about"]) == ("exclude", ["E1"])
     assert d.components[1].failed_criteria == ["E1"]  # "E1: animals" read as E1
+    assert d.components[-1].labels == ["exclude"]  # the judge's own decision is kept
     assert "Reviewer B: exclude" in llm.requests[-1].messages[1]["content"]
-
-
-def test_unsure_judge_goes_to_a_person():
-    llm = FakeLLM({"screening.reviewer_a": [v("include")] * 2, "screening.reviewer_b": [v("unsure", "low")] * 2,
-                   "screening.judge": [v("include", "low")]})
-    d = run(DualReviewerClassifier(llm), abstract_doc(), ABSTRACT)
-    assert (d.labels, d.confidence, d.extensions[NS]["leaning"]) == (["unsure"], 0.5, "include")
-    assert d.components[-1].labels == ["include"]  # the judge's own decision is kept
     cfg = defaults().stages.abstract
     assert policy.routed(d, ABSTRACT, cfg.screening.model_copy(update={"human_policy": "ai_plus_uncertain"}))
-    assert gates.ai_label(d, "unsure", cfg.validation.unsure) == "include"
+    assert gates.ai_label(d, "unsure", "as_include") == "include"
+    assert gates.ai_label(d, "unsure", "leaning") == "exclude"  # as 2026 scored it
 
 
 def test_exclusion_without_criteria_is_asked_again():
-    llm = FakeLLM({"screening.reviewer_a": [v("exclude"), v("exclude", failed=["FT1"]), v("exclude", failed=["FT1"])],
-                   "screening.reviewer_b": [v("exclude"), v("exclude"), v("exclude", failed=["E1"])]})
+    llm = FakeLLM({F_OPS["reviewer_a"]: [v("exclude"), v("exclude", failed=["FT1"]), v("exclude", failed=["FT1"])],
+                   F_OPS["reviewer_b"]: [v("exclude"), v("exclude"), v("exclude", failed=["E1"])]})
     doc = fulltext_doc({"Results": "We report cohort data from 500 adults."})
     d = run(DualReviewerClassifier(llm), doc, FULLTEXT)
     assert "must list the failed criteria by id (I1, E1, FT1)" in llm.requests[1].messages[-1]["content"]
     a, b = d.components[:2]
     assert (a.labels, a.failed_criteria) == (["exclude"], ["FT1"])  # named one when asked again
-    assert (b.labels, b.confidence, b.failed_criteria) == (["unsure"], 0.5, [])  # never named one
+    assert (b.confidence, b.extensions[NS]["unsure"], b.failed_criteria) == (0.5, True, [])  # never named one
     assert (d.labels, d.failed_criteria, d.extensions[NS]["pathway"]) == (["exclude"], ["FT1", "E1"],
                                                                          "dual-reconciled")
 
 
-def test_evidence_located_or_not():
-    doc = abstract_doc()
-    for quote, status, n in [("most participants WERE adults", "located", 1), ("Mice were fed", "not_found", 0),
-                             ("participants", "ambiguous", 0), ("", "none", 0)]:
-        llm = FakeLLM({"screening.reviewer_a": [v("include", quote=quote)],
-                       "screening.reviewer_b": [v("include", quote=quote)]})
-        d = run(DualReviewerClassifier(llm), doc, ABSTRACT)
-        assert (d.extensions[NS]["quote_status"], len(d.evidence)) == (status, n), quote
-
-
-def test_fulltext_judge_reads_methods_then_whole_text():
+def test_fulltext_judge_reads_the_methods():
     doc = fulltext_doc({"Introduction": "Biobanks matter.", "Methods": "We enrolled 500 adults in a cohort.",
                         "Results": "Mice were used in a substudy."})
-    llm = FakeLLM({"screening.reviewer_a": [v("include")] * 2,
-                   "screening.reviewer_b": [v("exclude", failed=["E1"])] * 2,
-                   "screening.judge": [v("include", "low"), v("include", quote="We enrolled 500 adults in a cohort")]})
+    llm = FakeLLM({F_OPS["reviewer_a"]: [v("include")] * 2,
+                   F_OPS["reviewer_b"]: [v("exclude", failed=["E1"])] * 2,
+                   F_OPS["judge"]: [v("include")]})
     d = run(DualReviewerClassifier(llm), doc, FULLTEXT)
-    first, second = [r.messages[1]["content"] for r in llm.requests if r.operation == "screening.judge"]
-    assert "methods section only" in first and "We enrolled 500 adults" in first and "Mice" not in first
-    assert "Mice were used" in second
-    assert (d.labels, d.confidence, d.extensions[NS]["pathway"], len(d.components)) == (
-        ["include"], 0.9, "judge-fulltext", 6)
-    assert d.evidence[0].sentence_ids == ["s1.0"]
+    (judged,) = [r.messages[1]["content"] for r in llm.requests if r.operation == "fulltext.judge"]
+    assert "methods section" in judged and "We enrolled 500 adults" in judged and "Mice" not in judged
+    assert (d.labels, d.extensions[NS]["leaning"], d.extensions[NS]["pathway"], len(d.components)) == (
+        ["unsure"], "include", "judge", 5)
     assert "methods are authoritative" in llm.requests[0].messages[0]["content"]  # full-text rules
 
 
 def test_llm_classifier_single_model():
-    llm = FakeLLM({"screening.reviewer_a": [v("exclude", failed=["E1"]), v("include", "low")]})
+    llm = FakeLLM({A_OPS["reviewer_a"]: [v("exclude", failed=["E1"]), v("include", "medium"),
+                                         v("include", "high", unsure=True), v("exclude", "low", ["E1"])]})
     clf = LLMClassifier(llm)
     assert run(clf, abstract_doc(), ABSTRACT).labels == ["exclude"]
-    d = run(clf, abstract_doc(), ABSTRACT)
-    assert (d.labels, d.confidence, d.extensions[NS]["leaning"]) == (["unsure"], 0.5, "include")
+    assert run(clf, abstract_doc(), ABSTRACT).labels == ["include"]  # medium confidence stands (V5)
+    for leaning in ("include", "exclude"):  # flagged unsure, or low confidence: a person decides
+        d = run(clf, abstract_doc(), ABSTRACT)
+        assert (d.labels, d.confidence, d.extensions[NS]["leaning"]) == (["unsure"], 0.5, leaning)
+
+
+def test_each_screening_stage_has_its_own_strategy_and_models():
+    cfg = defaults()
+    cfg = cfg.model_copy(update={"llm": cfg.llm.model_copy(update={
+        "strategy": {"abstract": "single", "fulltext": "dual", "extraction": "single"},
+        "models": {**cfg.llm.models, "abstract.reviewer_a": "claude_opus_4_7"}})})
+    llm = FakeLLM({A_OPS["reviewer_a"]: [v("include")], F_OPS["reviewer_a"]: [v("include")],
+                   F_OPS["reviewer_b"]: [v("include")]})
+    clf = classifiers.ScreeningClassifier(cfg, llm)
+    run(clf, abstract_doc(), ABSTRACT)
+    run(clf, fulltext_doc({"Methods": "Adults."}), FULLTEXT)
+    assert llm.ops() == ["abstract.reviewer_a", "fulltext.reviewer_a", "fulltext.reviewer_b"]
+    models = cfg.llm.resolved_models()
+    assert (models["abstract.reviewer_a"], models["fulltext.reviewer_a"], models["fulltext.judge"]) == (
+        "claude_opus_4_7", cfg.llm.models["screening.reviewer_a"], cfg.llm.models["screening.judge"])
+    assert cfg.llm.model_for("abstract.judge") == cfg.llm.models["screening.judge"]
 
 
 def test_classify_entry_point_accepts_the_decisions():
@@ -193,9 +217,9 @@ def test_classify_entry_point_accepts_the_decisions():
 
     def answer(request):
         mouse = "Mice were fed" in request.messages[1]["content"]
-        return v("exclude", failed=["E1"], quote="Mice were fed") if mouse else v("include", quote="500 participants")
+        return v("exclude", failed=["E1"]) if mouse else v("include")
 
-    llm = FakeLLM({op: answer for op in DualReviewerClassifier.operations})
+    llm = FakeLLM({op: answer for op in A_OPS.values()})
     docs = {p.paper_id: abstract_doc(p) for p in (PAPER, mice)}
     res = classify([PAPER, mice], ABSTRACT, DualReviewerClassifier(llm), run_id="r2", documents=docs)
     assert res.failures == []
@@ -212,13 +236,13 @@ def test_validation_run_through_the_screening_stage(root):  # noqa: F811
     def answer(request):
         text = request.messages[1]["content"]
         if "Mice were fed" in text:
-            return v("exclude", failed=["E1"], quote="Mice were fed a high fat diet.")
+            return v("exclude", failed=["E1"])
         return v("include", "low" if "unclear" in text else "high")
 
-    clf = DualReviewerClassifier(FakeLLM({op: answer for op in DualReviewerClassifier.operations}))
+    clf = DualReviewerClassifier(FakeLLM({op: answer for op in A_OPS.values()}))
     stage, project = ScreeningStage("abstract"), Project.open(root)
     run = stage.run_validation_ai(project, clf, run_id="val-1")
-    assert run.signature == clf.signature and run.n > 0
+    assert run.signature == clf.signature_for("abstract") and run.n > 0
     gate = stage.validation(project)
     assert gate.passed, gate.reasons
     assert stage.gate_problems(project, clf) == []
@@ -326,17 +350,18 @@ def test_extract_entry_point_accepts_the_records():
 
 
 def test_factories_build_from_the_defaults():
-    cfg = defaults()
+    cfg = defaults()  # every task single by default
     clf, ext = classifiers.classifier(cfg), extractors.extractor(cfg)
-    assert isinstance(clf, DualReviewerClassifier) and isinstance(ext, DualExtractor)
-    assert isinstance(clf.client, OpenRouterClient) and clf.client.models == cfg.llm.models
-    assert clf.signature == ("dual-reviewer+judge screening-v1 screening.reviewer_a=claude_haiku_4_5,"
-                             "screening.reviewer_b=gemini_2_5_flash,screening.judge=claude_sonnet_4_6")
-    assert LLMClassifier(FakeLLM({})).signature == "llm-single screening-v1"  # a client without model names
-    single = cfg.model_copy(update={"llm": cfg.llm.model_copy(update={"strategy": "single"})})
-    clf, ext = classifiers.classifier(single), extractors.extractor(single)
-    assert isinstance(clf, LLMClassifier) and isinstance(ext, SingleExtractor)
-    assert clf.signature == "llm-single screening-v1 screening.reviewer_a=claude_haiku_4_5"
+    assert isinstance(clf.by_stage["abstract"], LLMClassifier) and isinstance(ext, SingleExtractor)
+    assert isinstance(clf.by_stage["abstract"].client, OpenRouterClient)
+    assert clf.by_stage["abstract"].client.models == cfg.llm.resolved_models()
+    assert clf.signature_for("fulltext") == "llm-single screening-v2 fulltext.reviewer_a=claude_haiku_4_5"
+    assert LLMClassifier(FakeLLM({})).signature_for("abstract") == "llm-single screening-v2"  # no model names
+    dual = cfg.model_copy(update={"llm": cfg.llm.model_copy(update={"strategy": "dual"})})  # an older review.toml
+    clf, ext = classifiers.classifier(dual), extractors.extractor(dual)
+    assert isinstance(clf.by_stage["fulltext"], DualReviewerClassifier) and isinstance(ext, DualExtractor)
+    assert clf.signature_for("abstract") == ("dual-reviewer+judge screening-v2 abstract.reviewer_a=claude_haiku_4_5,"
+                                             "abstract.reviewer_b=gemini_2_5_flash,abstract.judge=claude_sonnet_4_6")
     with pytest.raises(NotImplementedError, match="form.json"):
         extractors.LLMFormDesigner(None).draft("", [])
 

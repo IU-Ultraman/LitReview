@@ -1,6 +1,7 @@
 """LitKit module 1, preparation: search, deduplication, full-text retrieval, parsing."""
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
@@ -19,6 +20,7 @@ PAPERS = "papers.jsonl"
 RETRIEVAL = "retrieval.jsonl"
 PIPELINE = "lit-review"  # key of this pipeline's fields in LitKit `extensions`
 DOCUMENTS = "documents.jsonl"
+NUMBERS = "numbers.json"
 
 
 def _set_round(r: SearchResult, search_round: int) -> SearchResult:
@@ -57,6 +59,24 @@ def import_search(data: Path, importer: SearchImporter, path: Path, source: str,
     return r
 
 
+def set_search_strategy(data: Path, run_id: str, query: str) -> SearchResult:
+    """The search strategy of an imported search, given later (it was left out at import). Only a
+    search without one; the strategy is not otherwise changed after the fact."""
+    rs = searches(data, include_withdrawn=True)
+    found = [r for r in searches(data) if r.run.provenance.run_id == run_id]
+    if not found:
+        raise ValueError(f"no search {run_id!r}; the searches are: "
+                         f"{', '.join(r.run.provenance.run_id for r in searches(data))}")
+    r = next(x for x in rs if x.run.provenance.run_id == run_id)
+    if r.run.query.strip():
+        raise ValueError(f"search {run_id} already has its strategy")
+    if not query.strip():
+        raise ValueError("the search strategy is empty")
+    r.run.query = query
+    write(data / SEARCH, rs)
+    return r
+
+
 def how_found(r: SearchResult) -> str:
     """"API" (searched through the database's API), "export" (searched on its website), or
     "other: <method>"."""
@@ -70,8 +90,24 @@ def other_method(r: SearchResult) -> str | None:
     return r.run.extensions.get(PIPELINE, {}).get("other")
 
 
-def searches(data: Path) -> list[SearchResult]:
-    return load(data / SEARCH, SearchResult)
+def searches(data: Path, include_withdrawn: bool = False) -> list[SearchResult]:
+    """The searches (without the withdrawn ones unless asked)."""
+    return [r for r in load(data / SEARCH, SearchResult)
+            if include_withdrawn or not r.run.extensions.get(PIPELINE, {}).get("withdrawn")]
+
+
+def withdraw_search(data: Path, run_id: str, reason: str) -> SearchResult:
+    """Marks a search withdrawn: it no longer counts (deduplication, flow diagram, export) but
+    stays in the file, with the reason."""
+    rs = searches(data, include_withdrawn=True)
+    found = [r for r in searches(data) if r.run.provenance.run_id == run_id]
+    if not found:
+        raise ValueError(f"no search {run_id!r}; the searches are: "
+                         f"{', '.join(r.run.provenance.run_id for r in searches(data))}")
+    r = next(x for x in rs if x.run.provenance.run_id == run_id)
+    r.run.extensions.setdefault(PIPELINE, {})["withdrawn"] = reason
+    write(data / SEARCH, rs)
+    return r
 
 
 def run_dedup(data: Path, dedup: Callable[[list[Paper]], DedupResult]) -> DedupResult:
@@ -80,6 +116,7 @@ def run_dedup(data: Path, dedup: Callable[[list[Paper]], DedupResult]) -> DedupR
     result = dedup([p for r in searches(data) for p in r.papers])
     (data / DEDUP).write_text(result.model_dump_json(indent=2))
     write(data / PAPERS, result.papers)
+    numbers(data)
     return result
 
 
@@ -93,11 +130,26 @@ def import_papers(data: Path, papers_jsonl: Path) -> list[Paper]:
     e.g. the articles a person wants reviewed or another pipeline's output."""
     ps = load(papers_jsonl, Paper)
     write(data / PAPERS, ps)
+    numbers(data)
     return ps
 
 
 def papers(data: Path) -> list[Paper]:
     return load(data / PAPERS, Paper)
+
+
+def numbers(data: Path) -> dict[str, int]:
+    """paper id -> the paper's number (1, 2, ...), e.g. to name its full text 12.pdf. Given
+    after deduplication in the order of the papers, new papers of a later search after the
+    last number; a number never changes and is never given again."""
+    path = data / NUMBERS
+    out: dict[str, int] = json.loads(path.read_text()) if path.exists() else {}
+    new = [p.paper_id for p in papers(data) if p.paper_id not in out]
+    if new:
+        start = max(out.values(), default=0) + 1
+        out |= {pid: start + i for i, pid in enumerate(new)}
+        path.write_text(json.dumps(out, indent=1))
+    return out
 
 
 def _paths(r: RetrievalResult, fn) -> RetrievalResult:

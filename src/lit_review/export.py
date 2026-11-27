@@ -61,7 +61,7 @@ class _Out:
 def _protocol(p: Project, o: _Out) -> None:
     d = "00-protocol"
     o.copy(p.root / "review.toml", f"{d}/review.toml", "settings (only what differs from the defaults)")
-    for name in ("protocol.md", "criteria.md", "extraction_form.md"):
+    for name in ("protocol.md", "prompts/abstract.md", "prompts/fulltext.md", "criteria.md", "extraction_form.md"):
         o.copy(p.protocol_dir / name, f"{d}/{name}", "as written by the team")
     o.table(f"{d}/versions.csv", "protocol locks and amendments",
             ["version", "locked_at", "reason", "registration", "protocol_sha256", "criteria_sha256"],

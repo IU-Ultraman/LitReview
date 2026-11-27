@@ -2,6 +2,7 @@
 project data; `write` puts them in reports/."""
 from __future__ import annotations
 
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -87,6 +88,13 @@ def prisma_page(project: Project):
     return "prisma.html", "PRISMA flow diagram", body + methods(text)
 
 
+def _screening_texts(text: str) -> list[tuple[str, str]]:
+    """The screening files of a locked version, each (file, text): they are stored as one text,
+    each under a "<!-- file -->" line (an older version: criteria.md alone, no such line)."""
+    parts = re.split(r"^<!-- (\S+) -->$", text, flags=re.MULTILINE)
+    return list(zip(parts[1::2], parts[2::2], strict=True)) if len(parts) > 1 else [("criteria.md", text)]
+
+
 def protocol_page(project: Project):
     vs = protocol.versions(project)
     if not vs:
@@ -94,10 +102,16 @@ def protocol_page(project: Project):
     cur = vs[-1]
     reg = cur.registration or "not registered"
     body = kpis([("current version", f"v{cur.version}"), ("locked", cur.locked_at[:10]), ("registration", reg)])
-    body += "<h2>Versions</h2>" + table(["Version", "Locked", "Reason", "Criteria (sha256)", "Task versions"],
+    body += "<h2>Versions</h2>" + table(["Version", "Locked", "Reason", "Screening prompts (sha256)", "Task versions"],
                                         [[f"v{v.version}", v.locked_at[:10], v.reason, v.criteria_sha256[:10],
                                           ", ".join(f"{k} {h}" for k, h in v.task_hashes.items())] for v in vs])
-    body += f"<h2>Eligibility criteria (v{cur.version})</h2><pre>{esc(cur.criteria_text)}</pre>"
+    titles = {"prompts/abstract.md": "Title and abstract screening prompt",
+              "prompts/fulltext.md": "Full-text screening prompt", "criteria.md": "Eligibility criteria"}
+    body += "<h2>Screening prompts</h2><p>Click one to read it.</p>"
+    for name, text in _screening_texts(cur.criteria_text):
+        lines = len(text.strip().splitlines())
+        body += (f"<details><summary><b>{titles.get(name, name)}</b> (v{cur.version}, protocol/{name}, {lines} lines)"
+                 f"</summary><pre>{esc(text.strip())}</pre></details>")
     text = (f"The protocol and eligibility criteria were fixed before screening (version {cur.version}, "
             f"{cur.locked_at[:10]}); {'it was registered as ' + reg if cur.registration else 'it was not registered'}.")
     if len(vs) > 1:
@@ -232,7 +246,7 @@ def validation_page(project: Project, stage: str):
                  pct(a.agreement)] for m, a in val.ai_views.items()]
         body += "<h2>AI vs human consensus</h2><p class=note>▶ the view the gate uses. as_include: an unsure paper " \
                 "counts as include (it goes on to a person); as_labelled: unsure is its own label; drop: unsure papers " \
-                "left out.</p>" + table(["Unsure counted", "n", "κ (95% CI)", "Sensitivity", "Specificity", "Agreement"],
+                "left out; leaning: an unsure paper counts as the decision the AI leaned to.</p>" + table(["Unsure counted", "n", "κ (95% CI)", "Sensitivity", "Specificity", "Agreement"],
                                         rows, {1})
         body += "<h3>Confusion table (gate view)</h3>" + _two_by_two(val.ai)
         ds = s.decisions(project)
@@ -249,7 +263,9 @@ def validation_page(project: Project, stage: str):
         unsure = sum(ds[p].labels == ["unsure"] for p in val.gold if p in ds)
         how = {"as_include": f"the {n(unsure)} records the AI marked unsure counted as includes",
                "as_labelled": f"the {n(unsure)} records the AI marked unsure counted as a third label",
-               "drop": f"the {n(unsure)} records the AI marked unsure left out (n = {n(a.n)})"}[cfg.unsure]
+               "drop": f"the {n(unsure)} records the AI marked unsure left out (n = {n(a.n)})",
+               "leaning": f"the {n(unsure)} records the AI marked unsure counted as the decision it leaned to"
+               }[cfg.unsure]
         text = (f"Before the full {STAGE_NAMES[stage]} screen, the AI ({val.signature}) was compared with the human "
                 f"consensus on {n(len(val.gold))} records ({n(len(val.gold) - n_val)} calibration and {n(n_val)} "
                 f"validation records, labelled by {cfg.reviewers_per_paper} reviewer(s) each"

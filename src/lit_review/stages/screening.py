@@ -57,7 +57,10 @@ class Assignment(BaseModel):
     sheet: str
 
 
-def signature(classifier: Classifier) -> str:
+def signature(classifier: Classifier, stage: str) -> str:
+    """What screened a stage: its own signature (strategy, prompt version, models) or its strategy."""
+    if hasattr(classifier, "signature_for"):
+        return classifier.signature_for(stage)
     return getattr(classifier, "signature", None) or classifier.strategy
 
 
@@ -87,7 +90,9 @@ class ScreeningStage:
         return load(self._file(project, "ai_runs.jsonl"), AIRun)
 
     def assignments(self, project: Project) -> list[Assignment]:
-        return load(self._file(project, "assignments.jsonl"), Assignment)
+        """People asked to judge AI decisions (not on a withdrawn sheet)."""
+        sent = {s.sheet for s in sheets.records(project, self.name)}
+        return [a for a in load(self._file(project, "assignments.jsonl"), Assignment) if a.sheet in sent]
 
     def population(self, project: Project) -> list[str]:
         """Papers this stage screens: every record (abstract), or the abstract includes with a
@@ -170,11 +175,12 @@ class ScreeningStage:
         self._check_ready(project)
         cal = self.calibration(project)
         if cal.rounds and not cal.rounds[-1].complete:
-            raise ValueError(f"round {cal.rounds[-1].round} is not finished")
+            raise ValueError(f"round {cal.rounds[-1].round} is not finished: import its filled sheets, or withdraw "
+                             f"it (`litreview calibrate withdraw {self.name}`)")
         cfg, reviewers = self.settings(project).calibration, project.config.review.reviewers
         used = {p for s in sampling.samples(project, self.name) for p in s.paper_ids}
         n = len(self.samples(project, "calibration")) + 1
-        sid = f"{self.name}-calibration-{len(sampling.samples(project, self.name, 'calibration')) + 1}"
+        sid = f"{self.name}-calibration-{len(sampling.samples(project, self.name, 'calibration', include_withdrawn=True)) + 1}"
         ids = (self._given(project, given, used) if given is not None
                else sampling.draw(self.population(project), used, cfg.round_size, project.config.review.seed, sid))
         if not ids:
@@ -186,6 +192,20 @@ class ScreeningStage:
         audit(project, "calibrate new", stage=self.name, sample=sid, papers=len(ids), given=given is not None)
         return self._sample_sheets(project, sample)
 
+    def withdraw(self, project: Project, kind: Literal["calibration", "validation"]) -> str:
+        """Withdraws the latest calibration round or the validation set while it is unfinished
+        (e.g. drawn by mistake): it no longer counts, its papers can be drawn again, its sheets move
+        to sheets/withdrawn/ and can no longer be imported. The sample stays on record. Returns its id."""
+        self._check_ready(project)
+        rounds = self.calibration(project).rounds if kind == "calibration" else self.validation(project).rounds
+        what = "calibration round" if kind == "calibration" else "validation set"
+        if not rounds or rounds[-1].complete:
+            raise ValueError(f"no unfinished {what} to withdraw")
+        sid = rounds[-1].sample_id
+        moved = sheets.withdraw(project, sid, f"unfinished {what} withdrawn")
+        audit(project, f"{'calibrate' if kind == 'calibration' else 'validate'} withdraw", stage=self.name, sample=sid, sheets_moved=moved)
+        return sid
+
     def new_validation_set(self, project: Project, given: dict[str, str] | None = None,
                            force: bool = False) -> list[Path]:
         """Draws the validation set (or takes the given papers); needs a passed calibration unless
@@ -195,11 +215,16 @@ class ScreeningStage:
         if not cal.passed and not force:
             raise ValueError("calibration has not passed: " + "; ".join(cal.reasons)
                              + " (or --force, reported as a deviation)")
-        if self.samples(project, "validation"):
-            raise ValueError("this protocol version already has a validation set")
+        if vals := self.samples(project, "validation"):
+            sid = vals[-1].sample_id
+            if not all(r.complete for r in self.validation(project, cal).rounds):
+                raise ValueError(f"there is already a validation set ({sid}), not finished yet: import its filled "
+                                 f"sheets, or withdraw it (`litreview validate withdraw {self.name}`)")
+            raise ValueError(f"there is already a validation set ({sid}), finished by the reviewers; one is enough. "
+                             f"Next: the AI screens it (`litreview validate run-ai {self.name}`)")
         cfg, reviewers, seed = self.settings(project).validation, project.config.review.reviewers, project.config.review.seed
         used = {p for s in sampling.samples(project, self.name) for p in s.paper_ids}
-        sid = f"{self.name}-validation-{len(sampling.samples(project, self.name, 'validation')) + 1}"
+        sid = f"{self.name}-validation-{len(sampling.samples(project, self.name, 'validation', include_withdrawn=True)) + 1}"
         ids = (self._given(project, given, used) if given is not None
                else sampling.draw(self.population(project), used, cfg.size, seed, sid))
         if cfg.reviewers_per_paper == 2:
@@ -225,7 +250,7 @@ class ScreeningStage:
             raise ValueError("draw the validation set first (`litreview validate new`)")
         ids = {p for s in [*self.samples(project, "calibration"), *vals] for p in s.paper_ids}
         res = cl.classify_papers(project.data, self.task_id, classifier, run_id=run_id, paper_ids=ids, redo=True)
-        run = AIRun(run_id=run_id, kind="validation", signature=signature(classifier),
+        run = AIRun(run_id=run_id, kind="validation", signature=signature(classifier, self.name),
                     task_hash=protocol.task(project, self.name).hash(), n=len(res.outputs))
         append(self._file(project, "ai_runs.jsonl"), [run])
         self.write_finals(project)
@@ -236,9 +261,13 @@ class ScreeningStage:
     def gate_problems(self, project: Project, classifier: Classifier) -> list[str]:
         cal = self.calibration(project)
         val = self.validation(project, cal)
-        out = [f"calibration: {r}" for r in cal.reasons] + [f"validation: {r}" for r in val.reasons]
-        if val.passed and val.signature != signature(classifier):
-            out.append(f"the classifier {signature(classifier)!r} is not the validated one ({val.signature!r})")
+        nxt = {"the AI has not screened the validation set":
+               f'first run "AI screens the validation set" (litreview validate run-ai {self.name})',
+               "no validation set yet": f'first draw one: "New validation set" (litreview validate new {self.name})'}
+        out = [f"calibration: {r}" for r in cal.reasons] + [f"validation: {r}" + (f": {nxt[r]}" if r in nxt else "")
+                                                            for r in val.reasons]
+        if val.passed and val.signature != signature(classifier, self.name):
+            out.append(f"the classifier {signature(classifier, self.name)!r} is not the validated one ({val.signature!r})")
         return out
 
     def run(self, project: Project, classifier: Classifier, *, run_id: str, force: bool = False) -> AIRun:
@@ -251,7 +280,7 @@ class ScreeningStage:
             raise ValueError("the gates have not passed:\n  " + "\n  ".join(problems))
         res = cl.classify_papers(project.data, self.task_id, classifier, run_id=run_id,
                                  paper_ids=set(self.population(project)))
-        run = AIRun(run_id=run_id, kind="full", signature=signature(classifier),
+        run = AIRun(run_id=run_id, kind="full", signature=signature(classifier, self.name),
                     task_hash=protocol.task(project, self.name).hash(), n=len(res.outputs), forced=bool(problems))
         append(self._file(project, "ai_runs.jsonl"), [run])
         audit(project, "screen run", stage=self.name, run_id=run_id, signature=run.signature,
@@ -299,7 +328,7 @@ class ScreeningStage:
         if not todo:
             return []
         cfg, reviewers, seed = self.settings(project).screening, project.config.review.reviewers, project.config.review.seed
-        batch = len({s.sheet.split("-")[2] for s in sheets.records(project, self.name)
+        batch = len({s.sheet.split("-")[2] for s in sheets.records(project, self.name, include_withdrawn=True)
                      if s.purpose in ("screening", "audit")}) + 1
         salt = f"{self.name}-screening-{batch}"
         picks: list[tuple[Classification, str, str]] = []  # (decision, reviewer, reason)
@@ -361,7 +390,7 @@ class ScreeningStage:
         who = project.config.review.adjudicator
         if not who:
             raise ValueError("set review.adjudicator in review.toml")
-        n = sum(s.purpose == "adjudication" for s in sheets.records(project, self.name)) + 1
+        n = sum(s.purpose == "adjudication" for s in sheets.records(project, self.name, include_withdrawn=True)) + 1
         rec = sheets.SheetRecord(sheet=f"{self.name}-adjudication-{n:02d}.csv", stage=self.name, purpose="adjudication",
                                  reviewer=who, role="adjudicator", blind=False,
                                  rows=[(p, d.decision_id if d else None) for p, d, _ in items])
@@ -501,6 +530,8 @@ class ScreeningStage:
             if not last.complete:
                 st = self._waiting_on_round(project, last, f"calibration round {last.round}")
                 st.details = details
+                st.actions.append(Action(f"litreview calibrate withdraw {self.name}",
+                                         "or withdraw the round, if it was drawn by mistake"))
                 return st
             c = self.settings(project).calibration
             failed = bool(last.failed) if c.gate_on == "latest" else any(
@@ -523,6 +554,8 @@ class ScreeningStage:
             if not all(r.complete for r in val.rounds):
                 st = self._waiting_on_round(project, val.rounds[-1], "validation")
                 st.details = details
+                st.actions.append(Action(f"litreview validate withdraw {self.name}",
+                                         "or withdraw the set, if it was drawn by mistake"))
                 return st
             run_ai = Action(f"litreview validate run-ai {self.name}", "the AI screens the validation papers")
             if val.ai is None:

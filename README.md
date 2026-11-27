@@ -45,6 +45,20 @@ LitReview folder (git ignores `reviews/`), and `--project <name>` finds it there
 (`./x`, `~/x`, `/x`, `a/b`) to put a project anywhere else, or set `LITREVIEW_HOME` to change
 the default folder.
 
+## The window (GUI)
+
+Instead of typing commands, the operator can use the window: every stage on the left with its
+state, the selected stage on the right with its next step highlighted and every action as a
+button; each button asks for what it needs (files, search strategy, round, ...) and runs the same
+`litreview` command, its output in the log at the bottom. The toolbar imports returned sheets,
+opens the sheets to send, makes the reports and exports the results.
+
+```bash
+uv sync --extra gui
+uv run litreview gui                      # opens the last project, or: --project <name or folder>
+# NixOS: nix-shell --run "uv run --extra gui litreview gui"   (shell.nix provides Qt's libraries)
+```
+
 ## The one command to remember
 
 ```bash
@@ -74,7 +88,8 @@ next: litreview adjudicate abstract
 ### 0. Create the project and lock the protocol
 
 ```bash
-litreview init my-review                 # in reviews/my-review of the LitReview folder (or give a path); --type systematic
+litreview init my-review --type scoping  # or --type systematic (asked if left out); in reviews/my-review of the
+                                         # LitReview folder, or give a path
 cd my-review
 ```
 
@@ -297,8 +312,9 @@ The built-in implementations are the defaults (`[implementations]` in
 | `extractor` | extractor A and B per field, a judge on disagreement |
 
 The classifier and extractor call OpenRouter: set `OPENROUTER_API_KEY` (see `.env.example`) and, to change models,
-`[llm.models]` in review.toml (names from LitKit's model registry). `[llm] strategy = "single"`
-uses one model (`screening.reviewer_a`, `extraction.extractor_a`) in place of A, B and a judge;
+`[llm.models]` in review.toml (names from LitKit's model registry). `[llm.strategy] screening = "single"`
+(or `extraction = "single"`, each on its own) uses one model (`screening.reviewer_a`,
+`extraction.extractor_a`) in place of A, B and a judge;
 its `unsure` or low-confidence answers go to a person. To use your own part, name a
 Python function (`module:function`) that gets the settings and returns the object:
 

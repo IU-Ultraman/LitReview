@@ -2,6 +2,7 @@
 hand, or marked unavailable with a reason; retrieved files are parsed for full-text screening."""
 from __future__ import annotations
 
+import csv
 import shutil
 from collections import Counter
 from pathlib import Path
@@ -48,6 +49,71 @@ def upload(project: Project, paper_id: str, path: Path, *, run_id: str) -> Retri
     return r
 
 
+def paper_id(project: Project, paper: str) -> str:
+    """A paper given by its number ("12") or its id."""
+    if paper.isdigit():
+        by_number = {n: pid for pid, n in prep.numbers(project.data).items()}
+        if int(paper) not in by_number:
+            raise ValueError(f"no paper number {paper}")
+        return by_number[int(paper)]
+    return paper
+
+
+def upload_folder(project: Project, folder: Path, *, run_id: str) -> tuple[list[str], list[str], list[Path]]:
+    """Uploads the full texts of a folder whose files are named by paper number: 12.pdf is the
+    full text of paper 12 (see `to_find`). Papers that already have a retrieved full text are
+    skipped (`litreview fulltext upload <number> <file>` replaces one). Returns the papers uploaded, those skipped, and
+    the files that name no paper whose full text is sought (or a paper named twice)."""
+    if not folder.is_dir():
+        raise ValueError(f"{folder}: not a folder")
+    want = sought(project)
+    by_number = {n: pid for pid, n in prep.numbers(project.data).items() if pid in want}
+    have = {pid for pid, r in prep.retrievals(project.data).items() if r.status == "retrieved"}
+    uploaded, skipped, unmatched = [], [], []
+    for f in sorted((x for x in folder.iterdir() if x.is_file() and x.suffix.lower() in UPLOAD_TYPES),
+                    key=lambda x: (not x.stem.isdigit(), int(x.stem) if x.stem.isdigit() else 0, x.name)):
+        pid = by_number.get(int(f.stem)) if f.stem.isdigit() else None
+        if pid is None or pid in uploaded or pid in skipped:
+            unmatched.append(f)
+        elif pid in have:
+            skipped.append(pid)
+        else:
+            upload(project, pid, f, run_id=run_id)
+            uploaded.append(pid)
+    return uploaded, skipped, unmatched
+
+
+TO_FIND = "fulltexts-to-find.csv"  # in sheets/outbox
+
+
+def to_find(project: Project) -> tuple[Path, int]:
+    """Writes sheets/outbox/fulltexts-to-find.csv: the papers whose full text is sought and not
+    retrieved yet, by number, with a link to look for it; save each as <number>.pdf in one
+    folder, then upload the folder. Returns the file and the number of papers."""
+    rs, ns = prep.retrievals(project.data), prep.numbers(project.data)
+    papers = {p.paper_id: p for p in prep.papers(project.data)}
+    rows = []
+    for pid in sought(project):
+        r = rs.get(pid)
+        if r is not None and r.status == "retrieved":
+            continue
+        p = papers[pid]
+        link = (f"https://doi.org/{p.doi}" if p.doi else f"https://pubmed.ncbi.nlm.nih.gov/{p.pmid}/" if p.pmid
+                else f"https://arxiv.org/abs/{pid.split(':', 1)[1]}" if pid.startswith("arXiv:") else "")
+        status = "not sought yet" if r is None else r.status.replace("_", " ")
+        if r is not None and r.status == "not_retrieved":
+            status = f"not retrieved ({prep.not_retrieved_reason(r) or 'no reason'})"
+        rows.append([ns[pid], f"{ns[pid]}.pdf", pid, p.title, p.year or "", p.doi or "", link, status])
+    rows.sort()
+    path = project.root / "sheets" / "outbox" / TO_FIND
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f)
+        w.writerow(["number", "save as", "paper_id", "title", "year", "doi", "link", "status"])
+        w.writerows(rows)
+    return path, len(rows)
+
+
 def unavailable(project: Project, paper_id: str, reason: str, *, run_id: str, note: str = "") -> RetrievalResult:
     if reason not in REASONS:
         raise ValueError(f"reason must be one of {REASONS}")
@@ -66,6 +132,22 @@ def unavailable(project: Project, paper_id: str, reason: str, *, run_id: str, no
         prep.store_retrievals(project.data, [r])
     audit(project, "fulltext unavailable", paper=paper_id, reason=text)
     return r
+
+
+def unavailable_many(project: Project, paper_ids: list[str], reason: str, *, run_id: str,
+                     note: str = "") -> list[str]:
+    """Marks several papers unavailable for the same reason; checks them all first, so either
+    all are marked or none."""
+    want, rs = sought(project), prep.retrievals(project.data)
+    for pid in paper_ids:
+        if pid not in want:
+            raise ValueError(f"{pid} is not an abstract include")
+        if pid in rs and rs[pid].status == "retrieved":
+            raise ValueError(f"{pid} has a retrieved full text")
+    ids = list(dict.fromkeys(paper_ids))
+    for pid in ids:
+        unavailable(project, pid, reason, run_id=run_id, note=note)
+    return ids
 
 
 def parse(project: Project, parsers: list[Parser], *, run_id: str) -> int:
@@ -100,14 +182,16 @@ class RetrievalStage:
         if c.get("not sought yet"):
             return StageState("in-progress", f"{c['not sought yet']:,} full texts not sought yet", [
                 Action("litreview fulltext retrieve"),
-                Action("litreview fulltext upload <paper> <file>"),
+                Action("litreview fulltext list", "the missing full texts by number"),
+                Action("litreview fulltext upload-folder <folder>", "files named <number>.pdf"),
                 Action("litreview fulltext unavailable <paper> --reason <reason>", f"reasons: {', '.join(REASONS)}")],
                 details=details)
         if c.get("needs_upload"):
             missing = sorted(p for p, r in prep.retrievals(project.data).items()
                              if p in want and r.status == "needs_upload")
             return StageState("waiting-for-people", f"{len(missing):,} full texts need an upload", [
-                Action("litreview fulltext upload <paper> <file>"),
+                Action("litreview fulltext list", "the missing full texts by number"),
+                Action("litreview fulltext upload-folder <folder>", "files named <number>.pdf"),
                 Action("litreview fulltext unavailable <paper> --reason <reason>", f"reasons: {', '.join(REASONS)}")],
                 waiting_for=missing[:20], details=details)
         if c.get("retrieved, not parsed"):

@@ -167,7 +167,7 @@ def test_extraction(project):
     fs = Counter((x.result, x.basis) for x in ex.finals(project))
     assert fs == {("accepted", "reviewer_consensus"): 16080, ("corrected", "reviewer_consensus"): 292}
     st = ex.ExtractionStage().state(project)
-    assert st.message == "208 included studies without AI records"
+    assert st.message == "208 included sources of evidence without AI records"
     assert [d.requirement for d in ex.ExtractionStage().deviations(project)] == ["R11"]  # no pilot
     from lit_review.reports.pages import extraction_page
     _, _, body = extraction_page(project)

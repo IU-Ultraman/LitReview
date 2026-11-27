@@ -14,12 +14,34 @@ from lit_review.stages.screening import ScreeningStage
 
 
 def stages(project: Project) -> list[Stage]:
-    """Every stage in order; appraisal reports itself as not part of a scoping review that does
-    not appraise, effects and certainty as not part of a scoping review."""
+    """The stages of this review, in order: a scoping review stops at charting (appraisal only
+    when [stages.appraisal] enabled = true); a systematic review adds risk of bias, effect data
+    and GRADE."""
     from lit_review.stages.appraisal import AppraisalStage
     from lit_review.stages.effects import CertaintyStage, EffectsStage
+    cfg = project.config
     return [ProtocolStage(), IdentificationStage(), ScreeningStage("abstract"), RetrievalStage(),
-            ScreeningStage("fulltext"), ExtractionStage(), AppraisalStage(), EffectsStage(), CertaintyStage()]
+            ScreeningStage("fulltext"), ExtractionStage(),
+            *([AppraisalStage()] if cfg.appraisal_on() else []),
+            *([EffectsStage(), CertaintyStage()] if cfg.review.type == "systematic" else [])]
+
+
+KINDS = {"scoping": "scoping review (JBI, PRISMA-ScR)", "systematic": "systematic review (PRISMA 2020)"}
+TITLES = {  # stage -> its name in this type of review: (scoping, systematic)
+    "protocol": ("Protocol", "Protocol"),
+    "identification": ("Searches", "Searches"),
+    "abstract": ("Title and abstract screening", "Title and abstract screening"),
+    "retrieval": ("Full-text retrieval", "Full-text retrieval"),
+    "fulltext": ("Full-text screening", "Full-text screening"),
+    "extraction": ("Data charting", "Data extraction"),
+    "appraisal": ("Critical appraisal", "Risk of bias"),
+    "effects": ("Effect data and meta-analysis", "Effect data and meta-analysis"),
+    "certainty": ("Certainty of evidence (GRADE)", "Certainty of evidence (GRADE)"),
+}
+
+
+def title(project: Project, name: str) -> str:
+    return TITLES[name][project.config.review.type == "systematic"]
 
 
 def stage(project: Project, name: str) -> Stage:
@@ -54,9 +76,12 @@ MARK = {"done": "✔", "in-progress": "▶", "waiting-for-people": "…", "faile
 
 def render(project: Project, st: Status) -> str:
     cfg = project.config
-    lines = [f"{project.root.resolve().name} · {cfg.review.type} · reviewers: {', '.join(cfg.review.reviewers) or '(none)'}"]
+    lines = [(f"{project.root.resolve().name} · {KINDS[cfg.review.type]} · reviewers: "
+              f"{', '.join(cfg.review.reviewers) or '(none)'}")]
+    labels = {name: f"{title(project, name)} [{name}]" for name, _ in st.states}
+    width = max(map(len, labels.values()), default=0)
     for name, s in st.states:
-        lines.append(f"{MARK[s.status]} {name:<15} {s.message}")
+        lines.append(f"{MARK[s.status]} {labels[name]:<{width}}  {s.message}")
         lines += [f"      {d}" for d in s.details]
         lines += [f"      waiting for: {w}" for w in s.waiting_for]
         if s.status != "done":

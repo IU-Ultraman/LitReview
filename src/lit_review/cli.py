@@ -13,7 +13,7 @@ from lit_review import preparation as prep
 from lit_review.core import sheets
 from lit_review.core.agreement import kappa_text
 from lit_review.core.config import implementation
-from lit_review.core.project import Project, audit, init, locate
+from lit_review.core.project import REVIEW_TYPES, Project, audit, init, locate
 from lit_review.stages import extraction, identification, protocol, retrieval
 from lit_review.stages.screening import ScreeningStage
 from lit_review.workflow import render, status
@@ -24,17 +24,47 @@ _USER_LLM_LOG = os.environ.get("LITKIT_LLM_LOG")  # set by the user: kept
 
 
 def _run_id(command: str) -> str:
-    return f"{command}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}"
+    return f"{command}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%f')}"
 
 
 def _paths(paths: list[Path], project: Project) -> str:
     return "\n".join(f"  {project.rel(p)}" for p in paths) if paths else "  (nothing new)"
 
 
+def _review_type(given: str | None) -> str:
+    """--type, else asked in the terminal: there is no default type of review."""
+    if given:
+        return given
+    if not sys.stdin.isatty():
+        raise ValueError("choose the type of review: --type scoping or --type systematic")
+    print("Which type of review?")
+    kinds = list(REVIEW_TYPES)
+    for i, k in enumerate(kinds, 1):
+        print(f"  {i}) {REVIEW_TYPES[k]}")
+    while True:
+        try:
+            answer = input(f"1-{len(kinds)} or a name: ").strip().lower()
+        except EOFError:
+            raise ValueError("no type of review chosen (--type scoping or --type systematic)") from None
+        if answer in kinds:
+            return answer
+        if answer.isdigit() and 1 <= int(answer) <= len(kinds):
+            return kinds[int(answer) - 1]
+
+
 def cmd_init(a, _):
-    p = init(locate(a.dir), a.type)
-    print(f"created {p.root}: edit review.toml (reviewers, adjudicator, implementations) and protocol/*.md,\n"
-          f"then run `litreview --project {p.root} protocol lock`")
+    kind = _review_type(a.type)
+    p = init(locate(a.dir), kind)
+    print(f"created {p.root} ({kind} review): edit review.toml (reviewers, adjudicator, implementations) and\n"
+          f"protocol/*.md, then run `litreview --project {p.root} protocol lock`")
+
+
+def cmd_gui(a, _):
+    try:
+        from lit_review.gui.app import main as gui
+    except ImportError as e:
+        raise ValueError(f"the GUI needs PySide6: uv sync --extra gui (NixOS: nix-shell, see shell.nix) ({e})") from e
+    gui(None if a.project == "." and not (Path(".") / "review.toml").exists() else a.project)
 
 
 def cmd_status(_, p):
@@ -53,6 +83,8 @@ def cmd_protocol(a, p):
 
 def cmd_search(a, p):
     if a.action == "run":
+        if a.round is None or not a.source or not a.query:
+            raise ValueError("search run needs --round, --source and --query")
         found = implementation(p.config, "searchers")
         if a.source not in found:
             raise ValueError(f"search run --source: one of {', '.join(found)} (other databases: export, then "
@@ -64,12 +96,27 @@ def cmd_search(a, p):
         print(f"round {a.round}, {r.run.source}: {r.run.n_results:,} hits, {len(r.papers):,} records; "
               "next: litreview dedup")
         return
-    if not a.file or not a.date:
-        raise ValueError("search add needs the export file and --date (when the search ran)")
+    if a.action == "strategy":
+        if not a.file or not a.query:
+            raise ValueError("search strategy needs the search (its id, from `litreview status`) and --query")
+        r = identification.add_strategy(p, a.file, a.query)
+        print(f"{r.run.source}: search strategy recorded")
+        return
+    if a.action == "withdraw":
+        if not a.file:
+            raise ValueError("search withdraw needs the search (its id, from `litreview status`)")
+        r = identification.withdraw_search(p, a.file)
+        print(f"{r.run.source}, round {prep.search_round(r)} ({len(r.papers):,} records) withdrawn")
+        if prep.dedup_result(p.data) is not None:  # deduplicate again without its records
+            cmd_dedup(a, p)
+        return
+    if not a.file or not a.date or a.round is None:
+        raise ValueError("search add needs the export file, --round and --date (when the search ran)")
     r = identification.add_search(p, implementation(p.config, "search_importer"), Path(a.file), source=a.source,
-                                  query=a.query, run_at=date.fromisoformat(a.date), search_round=a.round,
+                                  query=a.query or "", run_at=date.fromisoformat(a.date), search_round=a.round,
                                   run_id=_run_id("search"), other=a.other)
-    print(f"round {a.round}, {a.source}: {len(r.papers):,} records; next: litreview dedup")
+    later = "" if (a.query or "").strip() else " (no search strategy yet: litreview search strategy ...)"
+    print(f"round {a.round}, {r.run.source}: {len(r.papers):,} records{later}; next: litreview dedup")
 
 
 def cmd_dedup(_, p):
@@ -89,13 +136,19 @@ def _given(path: str | None) -> dict[str, str] | None:
 
 
 def cmd_calibrate(a, p):
+    if a.action == "withdraw":
+        sid = ScreeningStage(a.stage).withdraw(p, "calibration")
+        print(f"{sid} withdrawn: it no longer counts, its sheets moved to sheets/withdrawn/")
+        return
     paths = ScreeningStage(a.stage).new_calibration_round(p, _given(a.papers))
     print("calibration sheets (one per reviewer):\n" + _paths(paths, p))
 
 
 def cmd_validate(a, p):
     s = ScreeningStage(a.stage)
-    if a.action == "new":
+    if a.action == "withdraw":
+        print(f"{s.withdraw(p, 'validation')} withdrawn: it no longer counts, its sheets moved to sheets/withdrawn/")
+    elif a.action == "new":
         print("validation sheets:\n" + _paths(s.new_validation_set(p, _given(a.papers), force=a.force), p))
     else:
         run = s.run_validation_ai(p, implementation(p.config, "classifier"), run_id=_run_id("validate"))
@@ -150,23 +203,52 @@ def cmd_import(a, p):
         print(f"{record.sheet}: {n} judgments from {record.reviewer}")
 
 
+def cmd_withdraw(a, p):
+    rec = sheets.withdraw_sheet(p, a.sheet)
+    print(f"{rec.sheet} withdrawn (moved to sheets/withdrawn/): its {len(rec.rows)} rows will be sent again "
+          "with the next export")
+
+
 def cmd_fulltext(a, p):
     rid = _run_id("fulltext")
     if a.action in ("upload", "unavailable") and not a.paper:
-        raise ValueError(f"fulltext {a.action} needs a paper id")
-    if a.action == "upload" and not a.file:
-        raise ValueError("fulltext upload needs the file")
+        raise ValueError(f"fulltext {a.action} needs a paper number or id")
+    if a.action == "upload" and len(a.paper) != 2:
+        raise ValueError("fulltext upload needs one paper and its file")
     if a.action == "unavailable" and not a.reason:
         raise ValueError(f"fulltext unavailable needs --reason ({', '.join(retrieval.REASONS)})")
     if a.action == "retrieve":
         res = retrieval.retrieve(p, implementation(p.config, "retrievers"), run_id=rid)
         print(f"{len(res.outputs):,} papers tried")
     elif a.action == "upload":
-        retrieval.upload(p, a.paper, Path(a.file), run_id=rid)
-        print(f"{a.paper}: uploaded")
+        pid = retrieval.paper_id(p, a.paper[0])
+        retrieval.upload(p, pid, Path(a.paper[1]), run_id=rid)
+        print(f"{pid}: uploaded")
+    elif a.action == "upload-folder":
+        if len(a.paper) != 1:
+            raise ValueError("fulltext upload-folder needs one folder")
+        up, skipped, unmatched = retrieval.upload_folder(p, Path(a.paper[0]), run_id=rid)
+        ns = prep.numbers(p.data)
+        print(f"{len(up)} full texts uploaded" + (f": {', '.join(str(ns[x]) for x in up)}" if up else ""))
+        if skipped:
+            print(f"{len(skipped)} skipped, they already have a full text: {', '.join(str(ns[x]) for x in skipped)}")
+        if unmatched:
+            print(f"{len(unmatched)} files name no paper whose full text is sought (name each by the paper's "
+                  f"number, e.g. 12.pdf; see sheets/outbox/{retrieval.TO_FIND}):\n  "
+                  + "\n  ".join(f.name for f in unmatched))
+        rs = prep.retrievals(p.data)
+        left = sorted(ns[x] for x in retrieval.sought(p) if x not in rs or rs[x].status == "needs_upload")
+        if left:
+            print(f"{len(left)} papers still have no full text: {', '.join(map(str, left))}")
+    elif a.action == "list":
+        path, n = retrieval.to_find(p)
+        print(f"{n} full texts to find: {path.relative_to(p.root)}\n"
+              "save each as <number>.pdf in one folder, then upload the folder (litreview fulltext upload-folder)")
     elif a.action == "unavailable":
-        retrieval.unavailable(p, a.paper, a.reason, run_id=rid, note=a.note or "")
-        print(f"{a.paper}: not retrieved ({a.reason})")
+        done = retrieval.unavailable_many(p, [retrieval.paper_id(p, x) for x in a.paper], a.reason, run_id=rid,
+                                          note=a.note or "")
+        ns = prep.numbers(p.data)
+        print(f"{len(done)} papers marked not retrieved ({a.reason}): {', '.join(str(ns.get(x, x)) for x in done)}")
     else:
         print(f"{retrieval.parse(p, implementation(p.config, 'parsers'), run_id=rid):,} documents parsed")
 
@@ -179,7 +261,10 @@ def cmd_form(_, p):
 def cmd_extract(a, p):
     if a.action == "pilot":
         if a.what is None:
-            raise ValueError("extract pilot new | run-ai")
+            raise ValueError("extract pilot new | run-ai | withdraw")
+        if a.what == "withdraw":
+            print(f"{extraction.withdraw_pilot(p)} withdrawn: it no longer counts, its sheets moved to sheets/withdrawn/")
+            return
         if a.what == "new":
             print("pilot sheets:\n" + _paths(extraction.new_pilot(p), p))
             return
@@ -217,8 +302,11 @@ def parser() -> argparse.ArgumentParser:
     s = sub.add_parser("init", help="create a project folder")
     s.add_argument("dir", help="a bare name goes under reviews/ in the LitReview folder (or $LITREVIEW_HOME); "
                    "a path (./x, ~/x, /x, a/b) is used as given")
-    s.add_argument("--type", choices=["scoping", "systematic"], default="scoping")
+    s.add_argument("--type", choices=["scoping", "systematic"],
+                   help="scoping (JBI, PRISMA-ScR) or systematic (PRISMA 2020); asked if not given")
     s.set_defaults(func=cmd_init, needs_project=False)
+    s = sub.add_parser("gui", help="the window: every stage, its next step and actions (needs: --extra gui)")
+    s.set_defaults(func=cmd_gui, needs_project=False)
     sub.add_parser("status", help="every stage, what it waits for, the next command").set_defaults(func=cmd_status)
     sub.add_parser("next", help="the next command only").set_defaults(func=cmd_next)
 
@@ -228,11 +316,14 @@ def parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_protocol)
 
     s = sub.add_parser("search", help="add: import a database export; run: search a database through its API")
-    s.add_argument("action", choices=["add", "run"])
-    s.add_argument("file", nargs="?", help="add: the export (RIS, PubMed MEDLINE, BibTeX or CSV)")
-    s.add_argument("--round", type=int, required=True)
-    s.add_argument("--source", required=True, help="add: the database, e.g. Embase; run: pubmed, europepmc or arxiv")
-    s.add_argument("--query", required=True, help="the search strategy exactly as run")
+    s.add_argument("action", choices=["add", "run", "strategy", "withdraw"])
+    s.add_argument("file", nargs="?", help="add: the export (RIS, PubMed MEDLINE, BibTeX or CSV); "
+                   "strategy, withdraw: the search (its id in `litreview status`)")
+    s.add_argument("--round", type=int, help="add, run: 1 = the first search, 2.. = updates")
+    s.add_argument("--source", help="add: the database, e.g. Embase (default: read from the export); "
+                   "run: pubmed, europepmc or arxiv")
+    s.add_argument("--query", help="the search strategy exactly as run (add: may be given later with "
+                   "`search strategy`)")
     s.add_argument("--date", help="add: when the search ran, YYYY-MM-DD")
     s.add_argument("--other", help="add: records found another way than a database search, e.g. citation-searching, "
                    "websites, organisations, experts (counted apart in the PRISMA flow diagram)")
@@ -242,14 +333,14 @@ def parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_search)
     sub.add_parser("dedup", help="deduplicate all search rounds").set_defaults(func=cmd_dedup)
 
-    s = sub.add_parser("calibrate", help="draw the next calibration round of a stage")
-    s.add_argument("action", choices=["new"])
+    s = sub.add_parser("calibrate", help="draw the next calibration round of a stage, or withdraw an unfinished one")
+    s.add_argument("action", choices=["new", "withdraw"])
     s.add_argument("stage", choices=STAGES)
     s.add_argument("--papers", help="use these papers instead of a random draw (a deviation): CSV with paper_id")
     s.set_defaults(func=cmd_calibrate)
 
     s = sub.add_parser("validate", help="draw the validation set, or let the AI screen it")
-    s.add_argument("action", choices=["new", "run-ai"])
+    s.add_argument("action", choices=["new", "run-ai", "withdraw"])
     s.add_argument("stage", choices=STAGES)
     s.add_argument("--papers", help="new: use these papers instead of a random draw (a deviation): CSV with "
                    "paper_id and, with one reviewer per paper, reviewer")
@@ -270,13 +361,18 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("files", nargs="+")
     s.set_defaults(func=cmd_import)
 
+    s = sub.add_parser("withdraw", help="withdraw a sent sheet nobody has returned (its rows are sent again)")
+    s.add_argument("sheet", help="the sheet's file name, e.g. abstract-screening-01-blind-Ann.csv")
+    s.set_defaults(func=cmd_withdraw)
+
     s = sub.add_parser("form", help="confirm protocol/extraction_form.md (a changed form is a new version)")
     s.add_argument("action", choices=["confirm"])
     s.set_defaults(func=cmd_form)
 
     s = sub.add_parser("extract", help="pilot of the form, AI run, verification sheets, adjudication")
     s.add_argument("action", choices=["pilot", "run", "export", "adjudicate"])
-    s.add_argument("what", nargs="?", choices=["new", "run-ai"], help="pilot: new (draw a round) or run-ai")
+    s.add_argument("what", nargs="?", choices=["new", "run-ai", "withdraw"],
+                   help="pilot: new (draw a round), run-ai or withdraw (an unfinished round)")
     s.add_argument("--force", action="store_true", help="run without a passed pilot (reported as a deviation)")
     s.set_defaults(func=cmd_extract)
 
@@ -293,10 +389,11 @@ def parser() -> argparse.ArgumentParser:
     sub.add_parser("export", help="the whole review, start to end, as files in results/").set_defaults(
         func=cmd_export)
 
-    s = sub.add_parser("fulltext", help="retrieve, upload, mark unavailable, parse")
-    s.add_argument("action", choices=["retrieve", "upload", "unavailable", "parse"])
-    s.add_argument("paper", nargs="?")
-    s.add_argument("file", nargs="?")
+    s = sub.add_parser("fulltext", help="retrieve, list the ones to find, upload (one, or a folder "
+                       "of <number>.pdf), mark unavailable, parse")
+    s.add_argument("action", choices=["retrieve", "list", "upload", "upload-folder", "unavailable", "parse"])
+    s.add_argument("paper", nargs="*", help="upload: the paper's number (or id) and the file; upload-folder: the "
+                   "folder; unavailable: the papers' numbers (or ids), any number of them")
     s.add_argument("--reason", choices=retrieval.REASONS)
     s.add_argument("--note")
     s.set_defaults(func=cmd_fulltext)

@@ -41,17 +41,18 @@ to the file `LITKIT_LLM_LOG` names). There is no spending cap yet: the first tim
 **Choosing models**: in `review.toml`, only what changes:
 
 ```toml
-[llm]
-strategy = "dual"      # dual: models A and B, a judge when they disagree or are unsure (default)
-                       # single: one model (reviewer_a / extractor_a), cheaper; its unsure or
-                       #         low-confidence answers go to a person
+[llm.strategy]           # screening and extraction, each on its own
+screening = "dual"       # dual: models A and B, a judge when they disagree or are unsure (default)
+extraction = "single"    # single: one model (reviewer_a / extractor_a), cheaper; its unsure or
+                         #         low-confidence answers go to a person
 [llm.models]
 "screening.reviewer_a" = "claude_haiku_4_5"
 "screening.reviewer_b" = "gpt_5_mini"
 ```
 
-Model names come from LitKit's model registry. After changing the strategy or a model, run
-`validate run-ai` again.
+Model names come from LitKit's model registry. After changing the screening strategy or a screening
+model, run `validate run-ai` again; after changing extraction's, pilot again. The older
+`[llm] strategy = "dual"` (one value for both) still works.
 
 ## 2. The whole process
 
@@ -65,9 +66,13 @@ Model names come from LitKit's model registry. After changing the strategy or a 
 | 6 | Full-text retrieval | `fulltext retrieve`, `upload`, `unavailable`, `parse` | help find full texts | reports not retrieved, by reason |
 | 7 | Full-text calibration, validation, screening | as 3–5 with `fulltext` | cite the criterion of each exclusion | full-text exclusions, by reason |
 | 8 | Data extraction | `form confirm`, `extract ...` | pilot on 3 studies; check every AI record | data collection |
-| 9 | Critical appraisal (systematic; optional for scoping) | `appraise export`, `appraise adjudicate` | appraise every study on every domain, blind | risk of bias (11) |
+| 9 | Risk of bias (systematic) | `appraise export`, `appraise adjudicate` | appraise every study on every domain, blind | risk of bias (11) |
 | 10 | Meta-analysis, certainty (systematic) | `effects ...`, `certainty ...` | chart the effect data; rate GRADE | synthesis, certainty (12-15) |
 | 11 | Writing up | `report`, `export` | check the Methods and Results text | flow diagram, Methods, Results |
+
+Everything below can also be done in the window, `litreview gui` (README: "The window"): the
+stages, their next step and every action as buttons; the commands are shown here because the
+window runs exactly these.
 
 Whenever unsure what to do next:
 
@@ -80,10 +85,23 @@ litreview status      # every stage: where it stands, whom it waits for, deviati
 ### 3.1 Create the project, lock the protocol
 
 ```bash
-litreview init agentic-ai-2027                    # in reviews/agentic-ai-2027 of the LitReview folder
-# or anywhere: litreview init ~/Dropbox/reviews/agentic-ai-2027
+litreview init agentic-ai-2027 --type scoping     # in reviews/agentic-ai-2027 of the LitReview folder
+# or anywhere: litreview init ~/Dropbox/reviews/agentic-ai-2027 --type scoping
 cd reviews/agentic-ai-2027                        # or: litreview --project agentic-ai-2027 <command>
 ```
+
+**Choose the type of review first** (`--type`; asked in the terminal if left out; the GUI's New
+project window asks too):
+
+| | Scoping `scoping` | Systematic `systematic` |
+| --- | --- | --- |
+| For | mapping the evidence on a broad question (JBI) | answering a focused question |
+| Reported with | PRISMA-ScR | PRISMA 2020 |
+| Protocol template | PCC and the PRISMA-ScR sections | PICO, risk of bias, meta-analysis, GRADE |
+| Stages | up to data charting; critical appraisal optional | adds risk of bias, effect data and meta-analysis, GRADE |
+
+`status` and the window list only the stages of that type of review, named as in it (data
+charting in a scoping review, data extraction in a systematic one).
 
 Edit three files:
 
@@ -248,10 +266,11 @@ litreview extract adjudicate              # corrections to the adjudicator, then
 
 The final values are `data/extraction/table.csv`: one row per study, one column per field.
 
-### 3.7 Critical appraisal (systematic reviews; optional for scoping reviews)
+### 3.7 Risk of bias (systematic reviews)
 
-On for `type = "systematic"`; a scoping review turns it on with `[stages.appraisal] enabled = true`
-(and names the tool in `tool = "RoB 2"`, for the Methods text).
+Systematic reviews only (`type = "systematic"`); name the tool in `[stages.appraisal] tool = "RoB 2"`
+for the Methods text. Scoping reviews do not appraise (PRISMA-ScR item 12 lists it as optional; a
+team that does can set `[stages.appraisal] enabled = true` in review.toml).
 
 ```bash
 litreview appraise export        # the first time, writes a RoB 2 template to protocol/appraisal_tool.md

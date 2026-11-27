@@ -33,16 +33,16 @@ cp .env.example ~/Dropbox/reviews/.env    # 再填上 key
 **选模型**：在 `review.toml` 里写，只写要改的：
 
 ```toml
-[llm]
-strategy = "dual"      # dual：A、B 两个模型，不一致或没把握时由 judge 决定（默认）
-                       # single：只用一个模型（reviewer_a / extractor_a），省钱；
-                       #         它回答 unsure 或 confidence 为 low 的交给人
+[llm.strategy]           # 筛选和提取分别选
+screening = "dual"       # dual：A、B 两个模型，不一致或没把握时由 judge 决定（默认）
+extraction = "single"    # single：只用一个模型（reviewer_a / extractor_a），省钱；
+                         #         它回答 unsure 或 confidence 为 low 的交给人
 [llm.models]
 "screening.reviewer_a" = "claude_haiku_4_5"
 "screening.reviewer_b" = "gpt_5_mini"
 ```
 
-模型名来自 LitKit 的模型注册表。换策略或换模型后要重新 `validate run-ai`。
+模型名来自 LitKit 的模型注册表。换了筛选的策略或模型要重新 `validate run-ai`；换了提取的要重新试提取。以前的写法 `[llm] strategy = "dual"`（两项用同一个）仍然有效。
 
 ## 2. 全流程一览
 
@@ -56,9 +56,11 @@ strategy = "dual"      # dual：A、B 两个模型，不一致或没把握时由
 | 6 | 全文获取 | `fulltext retrieve`、`upload`、`unavailable`、`parse` | 帮忙找下载不到的全文 | 未获取数及原因 |
 | 7 | 全文校准、验证、筛选 | 同 3–5，把 `abstract` 换成 `fulltext` | 排除时写标准编号 | 全文排除及原因 |
 | 8 | 数据提取 | `form confirm`、`extract ...` | 试提取 3 篇；核对 AI 的每条记录 | 数据提取方法 |
-| 9 | 质量评价（系统综述；范围综述可选） | `appraise export`、`appraise adjudicate` | 每篇研究每个领域独立评价 | 偏倚风险（11） |
+| 9 | 偏倚风险评价（系统综述） | `appraise export`、`appraise adjudicate` | 每篇研究每个领域独立评价 | 偏倚风险（11） |
 | 10 | 合并分析、确定性（系统综述） | `effects ...`、`certainty ...` | 录入效应数据；GRADE 评级 | 综合、确定性（12–15） |
 | 11 | 写论文 | `report`、`export` | 核对 Methods 和 Results 文字 | 流程图、Methods、Results |
+
+下面所有步骤也都可以在图形界面里完成（`litreview gui`，操作手册见 [GUI.zh.md](GUI.zh.md)）：各阶段、下一步、每个操作都是按钮。这里列出命令，是因为窗口里执行的就是这些命令。
 
 任何时候不知道下一步做什么，运行：
 
@@ -71,10 +73,21 @@ litreview status      # 每个阶段到哪了、在等谁、有哪些偏离、�
 ### 3.1 建项目，锁定方案
 
 ```bash
-litreview init agentic-ai-2027                    # 建在 LitReview 目录的 reviews/agentic-ai-2027
-# 或放在别处：litreview init ~/Dropbox/reviews/agentic-ai-2027
+litreview init agentic-ai-2027 --type scoping     # 建在 LitReview 目录的 reviews/agentic-ai-2027
+# 或放在别处：litreview init ~/Dropbox/reviews/agentic-ai-2027 --type scoping
 cd reviews/agentic-ai-2027                        # 或者：litreview --project agentic-ai-2027 <命令>
 ```
+
+**先选综述类型**（`--type`，不写会在终端里问；图形界面的 New project 窗口也要先选）：
+
+| | 范围综述 `scoping` | 系统综述 `systematic` |
+| --- | --- | --- |
+| 用来 | 梳理一个宽泛问题的证据（JBI） | 回答一个聚焦的问题 |
+| 报告指南 | PRISMA-ScR | PRISMA 2020 |
+| 方案模板 | PCC 和 PRISMA-ScR 的各节 | PICO、偏倚风险、合并分析、GRADE 的各节 |
+| 阶段 | 到数据图表化（Data charting）为止，不做偏倚风险、合并分析和 GRADE | 再加偏倚风险、效应数据和合并分析、GRADE |
+
+`status` 和窗口里只列出这种综述要做的阶段，并用这种综述的叫法（例如范围综述叫 Data charting，系统综述叫 Data extraction）。
 
 编辑三个文件：
 
@@ -218,9 +231,9 @@ litreview extract adjudicate              # 审稿人改过的地方交给裁决
 
 最终结果在 `data/extraction/table.csv`，每篇研究一行，每个字段一列。
 
-### 3.7 质量评价（系统综述必做；范围综述可选）
+### 3.7 偏倚风险评价（系统综述）
 
-`type = "systematic"` 时自动开启；范围综述要做的话，设 `[stages.appraisal] enabled = true`（并在 `tool = "RoB 2"` 写工具名，用于 Methods 文字）。
+系统综述（`type = "systematic"`）才有这一步；在 `[stages.appraisal] tool = "RoB 2"` 写工具名，用于 Methods 文字。范围综述不做（PRISMA-ScR 第 12 条只把它列为可选；团队确实要做的话，可以在 review.toml 里设 `[stages.appraisal] enabled = true`）。
 
 ```bash
 litreview appraise export        # 第一次会把 RoB 2 模板写到 protocol/appraisal_tool.md

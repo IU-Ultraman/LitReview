@@ -34,20 +34,170 @@ def locate(name: str) -> Path:
         return path
     return path if (path / CONFIG).exists() else reviews_home() / name
 
-PROTOCOL_TEMPLATE = """# Protocol
+REVIEW_TYPES = {  # the choice at `init`: what each type of review is for
+    "scoping": "scoping review: maps the evidence on a broad question (JBI; PRISMA-ScR); data charting "
+               "and a descriptive synthesis; no risk of bias, meta-analysis or GRADE",
+    "systematic": "systematic review: answers a focused question (PRISMA 2020); data extraction, risk of "
+                  "bias, meta-analysis and GRADE",
+}
 
-Title, review question, objectives, the PCC (scoping) or PICO (systematic) framework, sources to
-search, and the planned methods for screening, charting and synthesis. Lock it before screening
-with `litreview protocol lock`.
+PROTOCOL_TEMPLATES = {
+    "scoping": """# Protocol: scoping review
+
+Follows the JBI Manual for Evidence Synthesis (scoping reviews); reported with PRISMA-ScR. Lock it
+before screening with `litreview protocol lock`.
+
+## Title
+
+## Review question
+
+## Objectives
+
+## Eligibility criteria (PCC)
+- Population:
+- Concept:
+- Context:
+- Types of sources of evidence:
+
+## Information sources and search strategy
+
+## Selection of sources of evidence
+
+## Data charting
+The charting form is protocol/extraction_form.md.
+
+## Synthesis of results
+Descriptive: tables of characteristics, counts by field, figures.
+
+## Registration
+""",
+    "systematic": """# Protocol: systematic review
+
+Reported with PRISMA 2020 (the protocol with PRISMA-P). Lock it before screening with
+`litreview protocol lock`.
+
+## Title
+
+## Review question
+
+## Objectives
+
+## Eligibility criteria (PICO)
+- Population:
+- Intervention or exposure:
+- Comparator:
+- Outcomes (primary, secondary):
+- Study designs:
+
+## Information sources and search strategy
+
+## Study selection
+
+## Data extraction
+The extraction form is protocol/extraction_form.md.
+
+## Risk of bias
+The tool (RoB 2, ROBINS-I, ...), in protocol/appraisal_tool.md.
+
+## Effect measures and synthesis
+The outcomes and effect measures (protocol/outcomes.md), the meta-analysis model, heterogeneity,
+small-study effects.
+
+## Certainty of evidence
+GRADE, per outcome.
+
+## Registration
+PROSPERO or OSF.
+""",
+}
+
+_QUESTION = {"scoping": "PCC: population, concept, context",
+             "systematic": "PICO: population, intervention, comparator, outcomes; the study designs"}
+_ABSTRACT = """# Title and abstract screening
+
+You screen the title and abstract of one paper for a {kind} review and decide whether it goes
+on to full-text screening. Base the decision only on the text given.
+
+## Review question
+
+The question and its background ({question}).
+
+## Inclusion criteria (all must be plausibly met)
+
+I1. FIRST INCLUSION CRITERION. What it requires.
+
+## Exclusion criteria (any one excludes)
+
+E1. FIRST EXCLUSION CRITERION. What it covers.
+
+## Decision rules
+
+- Include when every inclusion criterion is plausibly met and no exclusion criterion clearly
+  applies. Missing information is not evidence against the paper.
+- Exclude only on a clear disqualifying signal, and name the criterion.
+- When the abstract is genuinely ambiguous on a criterion, prefer include and mark the paper
+  unsure: recall matters more than precision at this stage, and full-text screening follows.
+
+## Examples
+
+Add worked examples from this review: a title and abstract, the decision and why.
 """
+_FULLTEXT = """# Full-text screening
 
-CRITERIA_TEMPLATE = """## Question
-The research question and background, as given to the models and the reviewers.
+You screen the full text of one paper for a {kind} review. It passed title and abstract
+screening; verify every criterion in the methods and results, not only the abstract.
+
+## Review question
+
+The question and its background ({question}).
+
+## Inclusion criteria (all must be verified in the full text)
+
+I1. FIRST INCLUSION CRITERION. What it requires, and where in the paper to verify it.
+
+## Exclusion criteria (any one excludes)
+
+E1. FIRST EXCLUSION CRITERION. What it covers.
+
+## Full-text exclusions (checks only the full text allows)
+
+FT1. FIRST FULL-TEXT CHECK. E.g. the methods contradict a claim of the abstract.
+
+## Decision rules
+
+- Include only when every inclusion criterion is verified and no exclusion applies.
+- Exclude only when a criterion is verifiably failed; cite the section that shows it.
+- When a section needed to verify a criterion is missing or unreadable, or a criterion is a
+  genuine close call, mark the paper unsure: a person decides.
+
+## Examples
+
+Add worked examples from this review: what the methods show, the decision and why.
+"""
+PROMPT_TEMPLATES = {  # protocol/prompts/<stage>.md of a new project, by type of review
+    kind: {"abstract": _ABSTRACT.format(kind=kind, question=_QUESTION[kind]),
+           "fulltext": _FULLTEXT.format(kind=kind, question=_QUESTION[kind])}
+    for kind in ("scoping", "systematic")
+}
+
+CRITERIA_TEMPLATES = {  # criteria.md of a project made before the prompts
+    "scoping": """## Question
+The research question and background, as given to the models and the reviewers (PCC: population,
+concept, context).
 ## Inclusion
 1. First inclusion criterion
 ## Exclusion
 1. First exclusion criterion
-"""
+""",
+    "systematic": """## Question
+The research question and background, as given to the models and the reviewers (PICO: population,
+intervention, comparator, outcomes; the study designs).
+## Inclusion
+1. First inclusion criterion
+## Exclusion
+1. First exclusion criterion
+""",
+}
 
 
 @dataclass(frozen=True)
@@ -90,9 +240,12 @@ class Project:
             return str(path)
 
 
-def init(root: Path, review_type: str = "scoping") -> Project:
-    """A new project folder: review.toml (the defaults, with the review type), protocol templates
-    and the empty sheet folders. Never overwrites an existing review.toml."""
+def init(root: Path, review_type: str) -> Project:
+    """A new project folder: review.toml (the defaults, with the review type), the templates of
+    that type of review (protocol.md, the two screening prompts) and the empty sheet folders. Never overwrites an existing
+    review.toml."""
+    if review_type not in REVIEW_TYPES:
+        raise ValueError(f"the type of review is scoping or systematic, not {review_type!r}")
     if (root / CONFIG).exists():
         raise FileExistsError(f"{root / CONFIG} exists")
     root.mkdir(parents=True, exist_ok=True)
@@ -100,9 +253,13 @@ def init(root: Path, review_type: str = "scoping") -> Project:
     (root / CONFIG).write_text(text)
     project = Project.open(root)
     project.protocol_dir.mkdir(exist_ok=True)
-    for name, template in (("protocol.md", PROTOCOL_TEMPLATE), ("criteria.md", CRITERIA_TEMPLATE)):
-        if not (project.protocol_dir / name).exists():
-            (project.protocol_dir / name).write_text(template)
+    files = {"protocol.md": PROTOCOL_TEMPLATES[review_type],
+             **{f"prompts/{stage}.md": text for stage, text in PROMPT_TEMPLATES[review_type].items()}}
+    for name, template in files.items():
+        path = project.protocol_dir / name
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(template)
     for d in (project.outbox, project.inbox, project.reports, project.data):
         d.mkdir(parents=True, exist_ok=True)
     return project

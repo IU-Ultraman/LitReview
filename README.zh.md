@@ -28,6 +28,16 @@ source .venv/bin/activate      # 在 LitReview 目录里执行；之后 `litrevi
 
 项目放在哪：`litreview init <名字>` 只给名字时，建在 LitReview 目录下的 `reviews/<名字>`（git 不跟踪 `reviews/`），`--project <名字>` 也到那里找。给一个路径（`./x`、`~/x`、`/x`、`a/b`）就建在指定位置；设置环境变量 `LITREVIEW_HOME` 可以改默认文件夹。
 
+## 图形界面（GUI）
+
+操作员也可以不敲命令，直接用窗口：左边列出所有阶段和状态；右边是选中阶段的详情，下一步会高亮，每个操作都是一个按钮。点按钮会弹出表单填参数（文件、检索式、轮次等），然后运行对应的 `litreview` 命令，输出显示在下方的日志里。工具栏可以导入交回的表、打开要发出的表、生成报告、导出结果。一步步的操作见 [docs/GUI.zh.md](docs/GUI.zh.md)。
+
+```bash
+uv sync --extra gui
+uv run litreview gui                      # 打开上次的项目；或者 --project <名字或文件夹>
+# NixOS：nix-shell --run "uv run --extra gui litreview gui"   （shell.nix 提供 Qt 需要的系统库）
+```
+
 ## 最需要记住的命令
 
 ```bash
@@ -56,7 +66,8 @@ next: litreview adjudicate abstract
 ### 0. 建项目，锁定方案
 
 ```bash
-litreview init my-review                 # 建在 LitReview 目录的 reviews/my-review（或给一个路径）；系统综述加 --type systematic
+litreview init my-review --type scoping  # 范围综述；系统综述用 --type systematic（不写会问你选哪个）
+                                         # 建在 LitReview 目录的 reviews/my-review（或给一个路径）
 cd my-review
 ```
 
@@ -244,7 +255,7 @@ litreview extract adjudicate            # 改动交给裁决人确认，然后�
 | `classifier` | 审稿模型 A 和 B，一次复议，再交给裁判；不确定时判 `unsure` |
 | `extractor` | 每个字段由提取模型 A 和 B 提取，不一致时交给裁判 |
 
-分类器和提取器调用 OpenRouter：设置环境变量 `OPENROUTER_API_KEY`（见 `.env.example`）；要换模型，在 review.toml 的 `[llm.models]` 里改（名字来自 LitKit 的模型注册表）。`[llm] strategy = "single"` 改为只用一个模型（`screening.reviewer_a`、`extraction.extractor_a`），不用 A、B 加裁判；它回答 `unsure` 或低置信度的交给人。要用自己的实现，就写一个 Python 函数（`module:function`），接收设置、返回对应的对象：
+分类器和提取器调用 OpenRouter：设置环境变量 `OPENROUTER_API_KEY`（见 `.env.example`）；要换模型，在 review.toml 的 `[llm.models]` 里改（名字来自 LitKit 的模型注册表）。`[llm.strategy]` 里 `screening = "single"` 或 `extraction = "single"`（两项分别设）改为只用一个模型（`screening.reviewer_a`、`extraction.extractor_a`），不用 A、B 加裁判；它回答 `unsure` 或低置信度的交给人。要用自己的实现，就写一个 Python 函数（`module:function`），接收设置、返回对应的对象：
 
 ```toml
 [implementations]

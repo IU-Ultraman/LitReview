@@ -27,10 +27,13 @@ parsers = "lit_review.impl.parsing:parsers"             # returns a list of LitK
 
 [llm]                            # models for the built-in classifier and extractor (OpenRouter,
                                  # OPENROUTER_API_KEY); names from LitKit's model registry
-strategy = "dual"                # dual: reviewer A and B, a judge when they disagree or are unsure
-                                 # single: one model (reviewer_a / extractor_a); its unsure or
-                                 # low-confidence answers go to a person
-[llm.models]                     # operation -> model
+[llm.strategy]                   # per task: single | dual
+abstract = "single"              # single: one model (reviewer_a / extractor_a); the papers it is
+fulltext = "single"              #   unsure about go to a person
+extraction = "single"            # dual: models A and B; when they disagree or either is unsure,
+                                 #   each reconsiders with the other's reasoning, then a judge
+[llm.models]                     # operation -> model; "screening.*" serves both screening stages,
+                                 # "abstract.*" / "fulltext.*" (e.g. "abstract.reviewer_a") override it
 "screening.reviewer_a" = "claude_haiku_4_5"
 "screening.reviewer_b" = "gemini_2_5_flash"
 "screening.judge" = "claude_sonnet_4_6"
@@ -54,6 +57,7 @@ blind = true
 kappa_threshold = 0.80           # team: AI vs human consensus
 min_sensitivity = 0.95           # team: share of consensus includes the AI does not exclude
 unsure = "as_include"            # how the gate counts an AI unsure: as_include | as_labelled | drop
+                                 # | leaning (the decision the model leaned to, as 2026 scored it)
 
 [stages.abstract.screening]
 human_policy = "ai_as_second_reviewer"   # ai_as_second_reviewer | dual_human | ai_plus_uncertain

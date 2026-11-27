@@ -33,7 +33,7 @@ class Validation(_Model):
     blind: bool
     kappa_threshold: float
     min_sensitivity: float
-    unsure: Literal["as_include", "as_labelled", "drop"]
+    unsure: Literal["as_include", "as_labelled", "drop", "leaning"]
 
 
 class Screening(_Model):
@@ -101,9 +101,38 @@ class Implementations(_Model):
     parsers: str
 
 
+Strategy = Literal["single", "dual"]  # one model, or two models and a judge
+
+
+LLMTask = Literal["abstract", "fulltext", "extraction"]
+
+
 class LLM(_Model):
-    strategy: Literal["single", "dual"]  # single model, or two models and a judge
-    models: dict[str, str]  # operation (e.g. "screening.judge") -> LitKit model registry name
+    # per task ({"abstract": ..., "fulltext": ..., "extraction": ...}), or one value for all
+    # (an older review.toml)
+    strategy: dict[LLMTask, Strategy] | Strategy
+    # operation (e.g. "fulltext.judge") -> LitKit model registry name; "screening.<role>" is the
+    # model of both screening stages unless "abstract.<role>" / "fulltext.<role>" is given
+    models: dict[str, str]
+
+    def strategy_for(self, task: LLMTask) -> str:
+        return self.strategy if isinstance(self.strategy, str) else self.strategy.get(task, "single")
+
+    def model_for(self, op: str) -> str | None:
+        """The model of an operation: "abstract.judge" falls back to "screening.judge"."""
+        task, _, role = op.partition(".")
+        return self.models.get(op) or (self.models.get(f"screening.{role}") if task in ("abstract", "fulltext")
+                                       else None)
+
+    def resolved_models(self) -> dict[str, str]:
+        """Every operation's model, the screening ones per stage."""
+        out = dict(self.models)
+        for op in list(self.models):
+            task, _, role = op.partition(".")
+            if task == "screening":
+                for stage in ("abstract", "fulltext"):
+                    out.setdefault(f"{stage}.{role}", self.models[op])
+        return out
 
 
 class Synthesis(_Model):

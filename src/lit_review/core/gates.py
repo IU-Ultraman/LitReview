@@ -132,9 +132,12 @@ class ValidationGate(BaseModel):
 
 
 def ai_label(d: Classification, abstain: str, unsure: str) -> str | None:
-    """The AI's label for scoring; None when the paper is left out (unsure = "drop")."""
+    """The AI's label for scoring; None when the paper is left out (unsure = "drop"). leaning:
+    the label the model leaned to (include when it did not say)."""
     if abstain not in d.labels:
         return d.label
+    if unsure == "leaning":
+        return d.extensions.get("lit-review", {}).get("leaning") or "include"
     return {"as_include": "include", "as_labelled": abstain, "drop": None}[unsure]
 
 
@@ -155,7 +158,7 @@ def validation_gate(calibration: list[RoundResult], validation: list[Sample], ju
     if run_id is None or out.missing_ai:
         out.reasons.append("the AI has not screened the validation set")
         return out
-    for mode in ("as_include", "as_labelled", "drop"):
+    for mode in ("as_include", "as_labelled", "drop", "leaning"):
         pred = {p: lab for p in gold if (lab := ai_label(decisions[p], abstain, mode)) is not None}
         out.ai_views[mode] = agreement(pred, gold)
     out.ai = out.ai_views[cfg.unsure]

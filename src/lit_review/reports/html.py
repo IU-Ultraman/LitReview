@@ -39,6 +39,10 @@ td.num, th.num { text-align:right; font-variant-numeric: tabular-nums; white-spa
 .kpi { background:var(--soft); padding:10px 12px; border-radius:6px; }
 .kpi .v { font-size:22px; font-weight:600; font-variant-numeric: tabular-nums; } .kpi .l { font-size:12px; color:var(--muted); }
 pre { background:var(--soft); padding:10px 12px; overflow-x:auto; font-size:13px; white-space:pre-wrap; }
+details { border:1px solid var(--line); border-radius:6px; margin:8px 0; }
+summary { cursor:pointer; padding:8px 12px; }
+details[open] summary { border-bottom:1px solid var(--line); }
+details pre { margin:0; max-height:70vh; overflow-y:auto; }
 svg { color:var(--fg); }
 svg text { fill:var(--fg); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
 svg .box { fill:var(--box); stroke:var(--fg); stroke-width:1.2; }

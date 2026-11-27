@@ -21,7 +21,16 @@ Biobanks of adults.
 1. Adults
 ## Exclusion
 1. Animal studies
-"""
+"""  # an older project's criteria.md
+PROMPTS = {"abstract": "Screen the title and abstract: biobanks of adults.\n\nI1. ADULTS. Studies of adults.\n\n"
+                       "E1. ANIMALS. Animal studies.\n",
+           "fulltext": "Screen the full text: biobanks of adults.\n\nI1. ADULTS. Verified in the methods.\n\n"
+                       "E1. ANIMALS. Animal studies.\n\nFT1. NO DATA. No biobank data in the methods.\n"}
+
+
+def write_prompts(root: Path, extra: str = "") -> None:
+    for stage, text in PROMPTS.items():
+        (root / "protocol" / "prompts" / f"{stage}.md").write_text(text + extra)
 
 SETTINGS = """
 [review]
@@ -92,9 +101,9 @@ def import_all(root: Path, sheets: list[Path], **kw) -> None:
 @pytest.fixture
 def root(tmp_path) -> Path:
     root = tmp_path / "review"
-    main(["init", str(root)])
+    main(["init", str(root), "--type", "scoping"])
     (root / "review.toml").write_text(SETTINGS)
-    (root / "protocol" / "criteria.md").write_text(CRITERIA)
+    write_prompts(root)
     (tmp_path / "round1.jsonl").write_text("".join(p.model_dump_json() + "\n" for p in corpus(48)))
     ok(root, "protocol", "lock")
     ok(root, "search", "add", str(tmp_path / "round1.jsonl"), "--round", "1", "--source", "pubmed",
@@ -123,7 +132,19 @@ def pass_gates(root: Path, stage: str) -> None:
 def finish_screening(root: Path, stage: str) -> None:
     before = outbox(root)
     ok(root, "screen", "export", stage)
-    import_all(root, new_sheets(root, before))
+    # a sheet sent by mistake is withdrawn: its rows go out again on a new sheet with the next export
+    first, *rest = new_sheets(root, before)
+    rows = sorted(r["paper_id"] for r in csv.DictReader(first.open()))
+    ok(root, "withdraw", first.name)
+    gone = root / "sheets" / "withdrawn" / first.name
+    assert not first.exists() and cli(root, "import", str(gone)) == 1
+    assert cli(root, "withdraw", first.name) == 1  # already withdrawn
+    before = outbox(root)
+    ok(root, "screen", "export", stage)
+    again = new_sheets(root, before)  # dealt between the reviewers again
+    assert sorted(r["paper_id"] for f in again for r in csv.DictReader(f.open())) == rows
+    import_all(root, [*rest, *again])
+    assert cli(root, "withdraw", again[0].name) == 1  # returned: no longer withdrawable
     before = outbox(root)
     ok(root, "adjudicate", stage)
     import_all(root, new_sheets(root, before))
@@ -160,20 +181,46 @@ def test_config_rejects_unknown_settings_and_lists_deviations(tmp_path):
 
 def test_protocol_lock_and_amend(tmp_path, capsys):
     root = tmp_path / "r"
-    main(["init", str(root)])
+    main(["init", str(root), "--type", "scoping"])
     ok(root, "status")  # a new project: every stage reports, nothing fails
     ok(root, "report")
-    assert "next: edit protocol/protocol.md and protocol/criteria.md" in capsys.readouterr().out
-    assert cli(root, "protocol", "lock") == 1  # criteria.md is still the template
-    (root / "protocol" / "criteria.md").write_text(CRITERIA)
+    assert ("next: edit protocol/protocol.md, protocol/prompts/abstract.md and protocol/prompts/fulltext.md"
+            in capsys.readouterr().out)
+    assert cli(root, "protocol", "lock") == 1  # the prompts are still the templates
+    assert "still the template" in capsys.readouterr().err
+    write_prompts(root)
     ok(root, "protocol", "lock")
     assert cli(root, "protocol", "lock") == 1
-    (root / "protocol" / "criteria.md").write_text(CRITERIA + "2. Humans\n")
+    write_prompts(root, "\nI2. HUMANS. Human participants.\n")
     assert stage_state(root, "protocol").status == "failed"
     assert cli(root, "protocol", "amend") == 1  # no reason
     ok(root, "protocol", "amend", "--reason", "add I2")
     st = stage_state(root, "protocol")
     assert st.status == "done" and st.message.startswith("v2")
+    tasks = {t.task_id: t for t in cl.tasks(root / "data").values()}
+    assert [c.id for c in tasks["abstract-screening"].criteria] == ["I1", "E1", "I2"]
+    assert [c.id for c in tasks["fulltext-screening"].criteria] == ["I1", "E1", "FT1", "I2"]
+    assert tasks["fulltext-screening"].instructions.startswith("Screen the full text")
+    # the two prompts must define the same inclusion and exclusion criteria; FT only at full text
+    (root / "protocol" / "prompts" / "abstract.md").write_text(PROMPTS["abstract"])
+    assert stage_state(root, "protocol").status == "failed"
+    assert cli(root, "protocol", "amend", "--reason", "x") == 1
+    assert "the inclusion criteria differ" in capsys.readouterr().err
+    (root / "protocol" / "prompts" / "abstract.md").write_text(PROMPTS["fulltext"] + "I2. HUMANS. x\n")
+    assert cli(root, "protocol", "amend", "--reason", "x") == 1
+    assert "belong to prompts/fulltext.md" in capsys.readouterr().err
+
+
+def test_an_older_project_screens_with_criteria_md(tmp_path):
+    import shutil
+    root = tmp_path / "old"
+    main(["init", str(root), "--type", "scoping"])
+    shutil.rmtree(root / "protocol" / "prompts")
+    (root / "protocol" / "criteria.md").write_text(CRITERIA)
+    ok(root, "protocol", "lock")
+    tasks = cl.tasks(root / "data")
+    assert [c.id for c in tasks["abstract-screening"].criteria] == ["I1", "E1"]
+    assert tasks["abstract-screening"].instructions == "Biobanks of adults."
 
 
 # --- a whole review --------------------------------------------------------------
@@ -391,6 +438,16 @@ def extract(root: Path, capsys) -> None:
     assert stage_state(root, "extraction").actions[0].command == "litreview extract pilot new"
     assert cli(root, "extract", "run") == 1  # no pilot yet
 
+    # a round drawn by mistake is withdrawn: its sheets leave the outbox and cannot be imported
+    assert cli(root, "extract", "pilot", "withdraw") == 1  # nothing to withdraw
+    before = outbox(root)
+    ok(root, "extract", "pilot", "new")
+    mistaken = new_sheets(root, before)
+    ok(root, "extract", "pilot", "withdraw")
+    assert not any(s.exists() for s in mistaken)
+    gone = root / "sheets" / "withdrawn" / mistaken[0].name
+    assert gone.exists() and cli(root, "import", str(gone)) == 1
+
     before = outbox(root)
     ok(root, "extract", "pilot", "new")
     ann, ben = new_sheets(root, before)
@@ -427,7 +484,7 @@ def extract(root: Path, capsys) -> None:
 
     ok(root, "export")  # the whole review as files, start to end
     res = root / "results"
-    for f in ("00-protocol/criteria.md", "01-identification/searches.csv", "02-deduplication/unique_records.csv",
+    for f in ("00-protocol/prompts/abstract.md", "01-identification/searches.csv", "02-deduplication/unique_records.csv",
               "03-abstract-screening/7-final_decisions.csv", "04-fulltext-retrieval/retrieval.csv",
               "05-fulltext-screening/7-final_decisions.csv", "06-extraction/2-pilot_1.csv",
               "06-extraction/7-data_table.csv", "07-prisma/flow.csv", "08-reports/prisma.html",
@@ -544,7 +601,7 @@ def test_search_update_reuses_the_gates(root, tmp_path):
 
 def test_amendment_needs_new_calibration(root):
     pass_gates(root, "abstract")
-    (root / "protocol" / "criteria.md").write_text(CRITERIA + "2. Humans\n")
+    write_prompts(root, "\nE2. CHILDREN. Studies of children only.\n")
     assert stage_state(root, "abstract").status == "blocked"
     ok(root, "protocol", "amend", "--reason", "add E2")
     assert stage_state(root, "abstract").message == "calibration not started"
@@ -569,11 +626,75 @@ def test_a_bare_project_name_goes_under_the_reviews_home(tmp_path, monkeypatch, 
     from lit_review.core.project import locate, reviews_home
     monkeypatch.setenv("LITREVIEW_HOME", str(tmp_path / "home"))
     monkeypatch.chdir(tmp_path)
-    assert main(["init", "rev1"]) == 0
+    assert main(["init", "rev1", "--type", "scoping"]) == 0
     assert (tmp_path / "home" / "rev1" / "review.toml").exists()
     assert main(["--project", "rev1", "next"]) == 0
-    assert main(["init", "./here"]) == 0 and (tmp_path / "here" / "review.toml").exists()
+    assert main(["init", "./here", "--type", "scoping"]) == 0 and (tmp_path / "here" / "review.toml").exists()
     assert locate("here") == Path("here")  # a project in the current folder wins
     assert locate("sub/x") == Path("sub/x") and locate("/abs") == Path("/abs")
     monkeypatch.delenv("LITREVIEW_HOME")
     assert reviews_home() == Path(__file__).resolve().parents[1] / "reviews"  # the LitReview folder
+
+
+def test_the_type_of_review_is_chosen_at_the_start(tmp_path, monkeypatch, capsys):
+    import sys
+
+    from lit_review.workflow import render
+    # no --type and no terminal: an error, not a silent default
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    assert main(["init", str(tmp_path / "none")]) == 1
+    assert "--type scoping or --type systematic" in capsys.readouterr().err
+    assert not (tmp_path / "none" / "review.toml").exists()
+    # in a terminal: asked
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    answers = iter(["3", "2"])  # a wrong answer is asked again
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    assert main(["init", str(tmp_path / "sys")]) == 0
+    assert "Which type of review?" in capsys.readouterr().out
+    assert main(["init", str(tmp_path / "sco"), "--type", "scoping"]) == 0
+
+    sys_, sco = Project.open(tmp_path / "sys"), Project.open(tmp_path / "sco")
+    assert sys_.config.review.type == "systematic" and sco.config.review.type == "scoping"
+    # the protocol templates of each type
+    assert "PICO" in (sys_.root / "protocol" / "protocol.md").read_text()
+    assert "PRISMA 2020" in (sys_.root / "protocol" / "protocol.md").read_text()
+    assert "PCC" in (sco.root / "protocol" / "protocol.md").read_text()
+    assert "PRISMA-ScR" in (sco.root / "protocol" / "protocol.md").read_text()
+    assert "PICO" in (sys_.root / "protocol" / "prompts" / "abstract.md").read_text()
+    assert "FT1." in (sys_.root / "protocol" / "prompts" / "fulltext.md").read_text()
+    for p in (sys_, sco):  # either template is refused at the lock
+        assert main(["--project", str(p.root), "protocol", "lock"]) == 1
+        assert "still the template" in capsys.readouterr().err
+
+    # the stages of each type, named as in that type of review
+    base = ["protocol", "identification", "abstract", "retrieval", "fulltext", "extraction"]
+    assert [n for n, _ in status(sco).states] == base
+    assert [n for n, _ in status(sys_).states] == [*base, "appraisal", "effects", "certainty"]
+    toml = sco.root / "review.toml"
+    toml.write_text(toml.read_text().replace("[stages.appraisal]\nenabled = false", "[stages.appraisal]\nenabled = true"))
+    sco = Project.open(sco.root)
+    assert [n for n, _ in status(sco).states] == [*base, "appraisal"]
+    text = render(sco, status(sco))
+    assert "scoping review (JBI, PRISMA-ScR)" in text and "Data charting [extraction]" in text
+    assert "Critical appraisal [appraisal]" in text
+    text = render(sys_, status(sys_))
+    assert "systematic review (PRISMA 2020)" in text and "Data extraction [extraction]" in text
+    assert "Risk of bias [appraisal]" in text and "Certainty of evidence (GRADE) [certainty]" in text
+
+
+def test_a_search_is_withdrawn_only_before_screening(root, tmp_path):
+    from lit_review import preparation as prep
+    (tmp_path / "wrong.jsonl").write_text("".join(p.model_dump_json() + "\n" for p in corpus(10, start=100)))
+    ok(root, "search", "add", str(tmp_path / "wrong.jsonl"), "--round", "1", "--source", "embase",
+       "--query", "x", "--date", "2026-05-01")
+    ok(root, "dedup")
+    assert len(prep.papers(Project.open(root).data)) == 58
+    wrong = prep.searches(Project.open(root).data)[-1].run.provenance.run_id
+    ok(root, "search", "withdraw", wrong)  # deduplicates again without it
+    data = Project.open(root).data
+    assert len(prep.papers(data)) == 48 and len(prep.searches(data, include_withdrawn=True)) == 2
+    assert stage_state(root, "identification").details == ["round 1: 48 records → 48 unique"]
+    assert cli(root, "search", "withdraw", wrong) == 1  # already withdrawn
+    ok(root, "calibrate", "new", "abstract")
+    first = prep.searches(data)[0].run.provenance.run_id
+    assert cli(root, "search", "withdraw", first) == 1  # screening has begun

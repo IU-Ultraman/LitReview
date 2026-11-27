@@ -138,7 +138,7 @@ class DualJudged:
 
     def _write(self, project: Project, reviewer: str, role: str, items: list[Item], purpose: str,
                shown: dict | None = None) -> Path:
-        n = sum(1 for s in sheets.records(project, self.name) if s.reviewer == reviewer) + 1
+        n = sum(1 for s in sheets.records(project, self.name, include_withdrawn=True) if s.reviewer == reviewer) + 1
         rec = sheets.SheetRecord(sheet=f"{self.name}-{purpose}-{n:02d}-{reviewer}.csv", stage=self.name,
                                  purpose=purpose, reviewer=reviewer, role=role, blind=role == "reviewer",
                                  sample_id=self.context(project), rows=[(i.unit, i.target) for i in items])

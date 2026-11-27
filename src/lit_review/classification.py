@@ -74,6 +74,53 @@ def screening_tasks(text: str) -> list[ClassificationTask]:
                                criteria=both + fulltext_only, **common)]
 
 
+PROMPT_FILES = {"abstract": "prompts/abstract.md", "fulltext": "prompts/fulltext.md"}  # under protocol/
+# a criterion starts a line: "I1. ...", "- **E2. ...**", "**FT3. ...**" (sub-items such as "I2a." do not)
+CRITERION = re.compile(r"^[\s>*-]*\**\s*(I|E|FT)(\d+)\.\s*\**\s*(.*)$")
+
+
+def prompt_criteria(text: str) -> list[Criterion]:
+    """The criteria a screening prompt defines, in order: each I<n> / E<n> / FT<n> that starts a
+    line, its text the rest of that line (the details below it stay in the prompt)."""
+    out: dict[str, Criterion] = {}
+    for line in text.splitlines():
+        if m := CRITERION.match(line):
+            prefix, n, rest = m.groups()
+            cid = f"{prefix}{n}"
+            if cid not in out:
+                kind = "inclusion" if prefix == "I" else "exclusion"
+                out[cid] = Criterion(id=cid, kind=kind, text=re.sub(r"\*\*", "", rest).strip(" —-") or cid)
+    return list(out.values())
+
+
+def screening_tasks_from_prompts(abstract: str, fulltext: str) -> list[ClassificationTask]:
+    """The two screening tasks from their prompts (protocol/prompts/abstract.md and fulltext.md):
+    each prompt is given to the model whole, and the criteria it defines are the ids decisions
+    cite. Both stages screen against the same inclusion and exclusion criteria (the same ids, the
+    wording may differ by stage); full-text exclusions (FT<n>) belong to the full-text prompt.
+    ValueError when they do not."""
+    a, f = prompt_criteria(abstract), prompt_criteria(fulltext)
+    ids = lambda cs, p: [c.id for c in cs if re.fullmatch(rf"{p}\d+", c.id)]
+    problems = []
+    for name, cs in (("abstract", a), ("fulltext", f)):
+        if not ids(cs, "I"):
+            problems.append(f"prompts/{name}.md defines no inclusion criterion (a line starting I1.)")
+    if ids(a, "FT"):
+        problems.append(f"prompts/abstract.md defines full-text exclusions ({', '.join(ids(a, 'FT'))}): they "
+                        "belong to prompts/fulltext.md")
+    for p, what in (("I", "inclusion"), ("E", "exclusion")):
+        if set(ids(a, p)) != set(ids(f, p)):
+            problems.append(f"the {what} criteria differ: prompts/abstract.md has {', '.join(ids(a, p)) or 'none'}, "
+                            f"prompts/fulltext.md has {', '.join(ids(f, p)) or 'none'}")
+    if problems:
+        raise ValueError("; ".join(problems))
+    common = {"labels": ["include", "exclude", "unsure"], "abstain_label": "unsure"}
+    return [ClassificationTask(task_id="abstract-screening", input="abstract", instructions=abstract.strip(),
+                               criteria=a, **common),
+            ClassificationTask(task_id="fulltext-screening", input="fulltext", instructions=fulltext.strip(),
+                               reasons_required_for=["exclude"], criteria=f, **common)]
+
+
 def tasks(data: Path) -> dict[str, ClassificationTask]:
     path = data / TASKS
     raw = json.loads(path.read_text()) if path.exists() else {}
