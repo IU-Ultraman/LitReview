@@ -105,6 +105,10 @@ def _extraction() -> list[Setting]:
         Setting((*p, "run", "sample_fraction"), "Share checked (sample)", "float", group=check, tab=tab),
         Setting((*p, "run", "adjudicate_corrections"), "A disputed correction goes to the adjudicator", "bool",
                 group=check, tab=tab),
+        Setting((*p, "run", "require_quotes"), "An AI value needs its quote found in the paper", "bool",
+                group=check, tab=tab,
+                help="Off (default): a value whose quote is not found in the text is kept, and the checker sees "
+                     "it marked so. On: such a value counts as not reported and the checker enters it."),
     ]
 
 

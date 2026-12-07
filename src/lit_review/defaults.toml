@@ -105,6 +105,8 @@ max_rounds = 3                   # team: then the form must be revised by hand
 verification = "every_record"    # every_record | sample (JBI: one extracts, another verifies)
 sample_fraction = 1.0            # share of records verified when verification = "sample"
 adjudicate_corrections = true    # a disputed correction goes to the adjudicator
+require_quotes = false           # true: an AI value counts only with its quote found in the text;
+                                 # false: a value whose quote is not found is kept, for the checker
 
 # ---------------------------------------------------------------- appraisal
 [stages.appraisal]

@@ -263,6 +263,7 @@ class PilotResult(BaseModel):
     n: int = 0
     human: float | None = None
     ai: float | None = None
+    quoted: float | None = None  # share of the AI's answers given with a quote found in the text
     fields: list[FieldAgreement] = []
 
     @property
@@ -284,6 +285,32 @@ def pilot_values(project: Project, s: sampling.Sample) -> tuple[dict, dict]:
     return humans, adj
 
 
+QUOTE_PROBLEMS = ("no quote", "quote not found in the text", "quote matches several places")
+
+
+def ai_answer(r: ExtractionRecord, f: ExtractionField) -> tuple[object, bool]:
+    """(the AI's answer, whether its quote was found). An answer set aside only because its quote
+    was not found is still the AI's answer: the pilot judges the answer and reports the quotes
+    on their own (checkers see the quote, or its absence, on every value)."""
+    ext = r.extensions.get(PIPELINE, {})
+    if r.value is None and ext.get("problem") in QUOTE_PROBLEMS and ext.get("raw_value"):
+        try:
+            return parse_value(ext["raw_value"], f), False
+        except ValueError:
+            return None, False
+    return r.value, r.value is not None
+
+
+def ai_value(project: Project, r: ExtractionRecord) -> object:
+    """The AI's value of a record. Its quote not found in the text: kept unless the settings
+    require quotes ([stages.extraction.run] require_quotes); LitKit's record then stays not
+    reported, with the value in extensions."""
+    if r.value is not None or project.config.stages.extraction.run.require_quotes:
+        return r.value
+    f = next((x for x in form(project).fields if x.name == r.field), None)
+    return ai_answer(r, f)[0] if f is not None else None
+
+
 def evaluate_pilot(project: Project, s: sampling.Sample) -> PilotResult:
     f = form(project)
     fields = {x.name: x for x in f.fields}
@@ -295,6 +322,7 @@ def evaluate_pilot(project: Project, s: sampling.Sample) -> PilotResult:
     res = PilotResult(sample_id=s.sample_id, round=s.round, papers=s.paper_ids, missing=missing, missing_ai=missing_ai,
                       unresolved=[])
     per: dict[str, list[tuple[bool, bool | None]]] = defaultdict(list)
+    answered = []  # per AI answer that is not "not reported": was its quote found
     for p in s.paper_ids:
         for name, fd in fields.items():
             vals = humans.get((p, name), {})
@@ -311,12 +339,16 @@ def evaluate_pilot(project: Project, s: sampling.Sample) -> PilotResult:
                 per[name].append((agree, None))
                 continue
             rec = ai.get((p, name))
-            per[name].append((agree, None if rec is None else same(rec.value, consensus, fd)))
+            value, quoted = ai_answer(rec, fd) if rec is not None else (None, False)
+            if value is not None:
+                answered.append(quoted)
+            per[name].append((agree, None if rec is None else same(value, consensus, fd)))
     rows = [x for v in per.values() for x in v]
     res.n = len(rows)
     res.human = sum(a for a, _ in rows) / len(rows) if rows else None
     scored = [b for _, b in rows if b is not None]
     res.ai = sum(scored) / len(scored) if scored else None
+    res.quoted = sum(answered) / len(answered) if answered else None
     for name in fields:
         v = per.get(name, [])
         sc = [b for _, b in v if b is not None]
@@ -492,15 +524,28 @@ def ex_records_exist(project: Project) -> bool:
     return any(p in pop for p, _ in ai_records(project))
 
 
+def _shown(project: Project, r: ExtractionRecord) -> str:
+    """The AI value; for one set aside (its quote not found, or the wrong type), what the AI proposed."""
+    ext = r.extensions.get(PIPELINE, {})
+    if r.value is None and ext.get("problem") and ext.get("raw_value"):
+        if (v := ai_value(project, r)) is not None:  # quotes optional: the value counts; checked as any
+            return show(v)
+        return (f"NR (the AI proposed {ext['raw_value']!r}; {ext['problem']}: if it is right, "
+                "write wrong and enter it)")
+    return show(r.value)
+
+
 def _quotes(r: ExtractionRecord) -> str:
-    return " … ".join(e.text for e in r.evidence) or r.extensions.get(PIPELINE, {}).get("quote", "")
+    quoted = " … ".join(e.text for e in r.evidence) or r.extensions.get(PIPELINE, {}).get("quote", "")
+    problem = r.extensions.get(PIPELINE, {}).get("problem")
+    return f"{quoted}  [{problem}]" if problem in QUOTE_PROBLEMS else quoted
 
 
 def _verify_row(project, papers, fields, r: ExtractionRecord, shown: str | None = None) -> dict:
     x = fields[r.field]
     return {"paper_id": r.paper_id, "target_id": r.record_id, "title": papers[r.paper_id].title, "field": r.field,
             "description": x.description, "type": _type(x), "text": _doc_path(project, r.paper_id),
-            "shown": shown if shown is not None else show(r.value), "evidence": _quotes(r)}
+            "shown": shown if shown is not None else _shown(project, r), "evidence": _quotes(r)}
 
 
 @_memo
@@ -530,7 +575,7 @@ def _to_adjudicate(project: Project) -> list[tuple[str, str, str, str]]:
         ai = {r.record_id: r for r in ai_records(project).values()}
         for t, (h, a) in sorted(corrections(project).items()):
             if h is not None and h.action == "correct" and a is None and t in ai:
-                out.append((h.paper_id, t, ai[t].field, f"AI: {show(ai[t].value)} | {h.reviewer}: {show(h.value)}"))
+                out.append((h.paper_id, t, ai[t].field, f"AI: {show(ai_value(project, ai[t]))} | {h.reviewer}: {show(h.value)}"))
     return [o for o in out if (o[0], o[1]) not in _sent_rows(project)]
 
 
@@ -620,7 +665,7 @@ def _judgment(record, row, fields, h, ai, samples, project) -> HumanJudgment:
         if check == "wrong" and not row["value"].strip():
             raise ValueError("a wrong value needs the right one in `value` (NR if not reported)")
         value = None if check == "correct" else parse_value(row["value"], x)
-        if check == "wrong" and same(value, r.value, x) and x.type != "text":
+        if check == "wrong" and same(value, ai_value(project, r), x) and x.type != "text":
             check = "correct"
     else:  # adjudication of a correction: ai | reviewer | value
         rev, _ = corrections(project).get(target, (None, None))
@@ -654,14 +699,15 @@ def finals(project: Project) -> list[FinalResult]:
             continue
         h, a = by_target.get(r.record_id, (None, None))
         if a is not None:
-            res, value, basis, js = ("accepted", r.value, "adjudicator", [a.judgment_id]) if a.action == "accept" \
+            res, value, basis, js = ("accepted", ai_value(project, r), "adjudicator", [a.judgment_id]) \
+                if a.action == "accept" \
                 else ("corrected", a.value, "adjudicator", [a.judgment_id])
             js = ([h.judgment_id] if h else []) + js
         elif h is not None and (h.action == "accept" or not run.adjudicate_corrections):
-            res, value, basis, js = ("accepted", r.value, "reviewer_consensus", [h.judgment_id]) \
+            res, value, basis, js = ("accepted", ai_value(project, r), "reviewer_consensus", [h.judgment_id]) \
                 if h.action == "accept" else ("corrected", h.value, "reviewer_consensus", [h.judgment_id])
         elif h is None and r.record_id not in checked:
-            res, value, basis, js = "accepted", r.value, "model", []
+            res, value, basis, js = "accepted", ai_value(project, r), "model", []
         else:
             continue
         out.append(FinalResult(kind="extraction", paper_id=p, target_id=r.record_id, result=res, value=value,
@@ -726,7 +772,9 @@ class ExtractionStage:
         for s in rounds:
             r = evaluate_pilot(project, s)
             details.append(f"pilot round {r.round}: {len(r.papers)} papers, reviewers agree {_pct(r.human)}, "
-                           f"AI agrees with them {_pct(r.ai)}" + ("" if r.complete else " (incomplete)"))
+                           f"AI agrees with them {_pct(r.ai)}"
+                           + (f" ({_pct(r.quoted)} of its answers with a quote found)" if r.quoted is not None else "")
+                           + ("" if r.complete else " (incomplete)"))
         if not ex_records_exist(project) or (not forced and gate_problems(project)):
             st = self._pilot_state(project, rounds)
             if st is not None:

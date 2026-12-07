@@ -140,6 +140,9 @@ def test_the_page_runs_commands_and_shows_the_stages(client, tmp_path):
     assert by["protocol"]["protocol-lock"]["disabled"] and by["protocol"]["protocol-amend"]["disabled"]
     assert not by["protocol"]["open-protocol"]["disabled"]  # files can always be opened
     assert "protocol.md first" in by["protocol"]["protocol-draft-prompts"]["disabled"]  # locked: not the reason
+    _, r = c.call("/api/run", {"stage": "extraction", "key": "open-form"})
+    assert r == {"edit": "protocol/extraction_form.md"}  # the template, written on the first edit
+    assert "| Field |" in (root / "protocol" / "extraction_form.md").read_text()
     _, r = c.call("/api/run", {"stage": "protocol", "key": "open-drafting"})
     assert r == {"edit": "protocol/prompts/drafting.md"}  # written with the default the first time
     assert "precision first" in (root / "protocol" / "prompts" / "drafting.md").read_text()

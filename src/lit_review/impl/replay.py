@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from pathlib import Path
 
 from litkit.evidence import locate
@@ -41,49 +40,12 @@ from litkit.schemas import (
 )
 
 from lit_review.core.config import Config
-from lit_review.impl.extractors import coerce
+from lit_review.impl.extractors import coerce, passages  # noqa: F401 (passages: tests)
+from lit_review.impl.extractors import locate_quote as _locate
 from lit_review.preparation import PIPELINE
 
 ENV = "LITREVIEW_REPLAY"
 REVIEW = 0.5
-# between passages: a location note ("(Results, p.6)", or any short note right after a sentence),
-# an ellipsis, or " | "
-PASSAGE_BREAK = re.compile(r"\s*\([^()]*\bp\.\s*\d+[^()]*\)\s*|(?<=[.!?])\s*\([^()]{1,80}\)\s*"
-                           r"|\s*(?:\.\.\.|…)\s*|\s+\|\s+")
-SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9(])")
-MIN_WORDS = 4  # a shorter passage is too likely to occur in several places
-
-
-def passages(quote: str) -> list[str]:
-    """The passages of a recorded quote, without location notes and ellipses."""
-    return [x.strip(" .;|\"'") for x in PASSAGE_BREAK.split(quote) if len(x.split()) >= MIN_WORDS]
-
-
-def _find(text: str, document: Document) -> list:
-    """locate, then again with hyphens between letters dropped (a parser may have joined a
-    word split at a line-end hyphen: rule-|based -> rulebased)."""
-    spans = locate(text, document)
-    joined = re.sub(r"(?<=[A-Za-z])-(?=[A-Za-z])", "", text)
-    return spans if spans or joined == text else locate(joined, document)
-
-
-def _locate(quote: str, document: Document) -> tuple[list, str | None]:
-    """(spans of the passages found exactly once, problem if none is). A passage not found
-    whole (e.g. a page header in between) is looked for sentence by sentence."""
-    if not quote:
-        return [], "no quote"
-    spans, ambiguous = [], False
-    for x in passages(quote) or [quote]:
-        found = _find(x, document)
-        parts = [found] if found else [_find(y, document) for y in SENTENCE.split(x) if len(y.split()) >= MIN_WORDS]
-        spans += [f[0] for f in parts if len(f) == 1]
-        ambiguous |= any(len(f) > 1 for f in parts)
-    spans = list({(s.start, s.end): s for s in spans}.values())
-    if spans:
-        return spans, None
-    return [], "quote matches several places" if ambiguous else "quote not found in the text"
-
-
 def _folder() -> Path:
     if not os.environ.get(ENV):
         raise ValueError(f"set {ENV} to the folder of recorded outputs (lit_review.impl.replay)")

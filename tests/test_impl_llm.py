@@ -325,6 +325,34 @@ def test_extractor_type_errors_and_unlocated_quotes_need_a_person():
 def test_single_extractor_low_confidence_or_unlocated_needs_a_person():
     a = {"answers": [ans("sample_size", "1,200", SIZE_Q), ans("design", "cohort", DESIGN_Q, "low"),
                      ans("funding", "NIH", "not in the paper")]}
+    joined = {"answers": [ans("sample_size", "1,200", f"{SIZE_Q}. ... Of these, 1,150 completed follow-up."),
+                          ans("design", "cohort"), ans("funding")]}
+    rs = run_extractor(FakeLLM({"extraction.extractor_a": [joined]}), SingleExtractor)
+    size = rs["sample_size"]  # two passages joined with "...": each found, so the quote counts
+    assert (size.confidence, len(size.evidence), "problem" in size.extensions[NS]) == (0.9, 2, False)
+    assert (rs["design"].status, rs["design"].extensions[NS]["problem"]) == ("not_reported", "no quote")
+    assert rs["design"].extensions[NS]["raw_value"] == "cohort"  # the model's value, for the person
+    from types import SimpleNamespace
+
+    from lit_review.stages.extraction import _quotes, _shown
+    strict = SimpleNamespace(config=SimpleNamespace(stages=SimpleNamespace(extraction=SimpleNamespace(
+        run=SimpleNamespace(require_quotes=True)))))  # quotes required: the checker sees what the AI proposed
+    assert _shown(strict, rs["design"]).startswith("NR (the AI proposed 'cohort'; no quote")
+    assert _shown(strict, size) == "1200" and _quotes(rs["design"]).endswith("[no quote]")
+    from lit_review.stages import extraction as stage
+    loose = SimpleNamespace(config=SimpleNamespace(stages=SimpleNamespace(extraction=SimpleNamespace(
+        run=SimpleNamespace(require_quotes=False)))))  # the default: the value counts, quote or not
+    stage_form = stage.form
+    stage.form = lambda _p: FORM
+    try:
+        assert stage.ai_value(loose, rs["design"]) == "cohort" and stage.ai_value(strict, rs["design"]) is None
+        assert _shown(loose, rs["design"]) == "cohort"
+    finally:
+        stage.form = stage_form
+    from lit_review.stages.extraction import ai_answer
+    fields = {f.name: f for f in FORM.fields}  # the pilot judges the answer itself, quote found or not
+    assert ai_answer(rs["design"], fields["design"]) == ("cohort", False)
+    assert ai_answer(size, fields["sample_size"]) == (1200.0, True)
     llm = FakeLLM({"extraction.extractor_a": [a]})
     rs = run_extractor(llm, SingleExtractor)
     assert llm.ops() == ["extraction.extractor_a"]

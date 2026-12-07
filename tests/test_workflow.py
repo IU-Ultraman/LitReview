@@ -311,7 +311,7 @@ def test_review_with_ai_as_second_reviewer(root, capsys):
     # retrieval: papers ending in 9 need an upload; three are uploaded, one is unavailable
     ok(root, "fulltext", "retrieve")
     st = stage_state(root, "retrieval")
-    assert st.status == "waiting-for-people" and st.waiting_for == ["W009", "W019", "W029", "W039"]
+    assert st.status == "waiting-for-people" and st.waiting_for == ["9.pdf  Study 9", "19.pdf  Study 19", "29.pdf  Study 29", "39.pdf  Study 39"]  # by number
     for p in ("W009", "W019", "W029"):
         (root / f"{p}.xml").write_text(f"Study {p}. We enrolled 500 participants in a biobank.")
         ok(root, "fulltext", "upload", p, str(root / f"{p}.xml"))

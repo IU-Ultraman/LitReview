@@ -151,9 +151,10 @@ def svg(f: Flow, scoping: bool) -> str:
     lh, pad, gap, lx, lw, rx, rw, top = 17, 10, 34, 52, 420, 520, 430, 10
 
     def wrap(lines: list[str], width_px: int) -> list[str]:
-        cols = max(20, int(width_px / 6.9))
         out = []
-        for line in lines:
+        for line in lines:  # about 6.9px a character at 13px; capitals (criterion names) about 9.2px
+            caps = sum(c.isupper() for c in line) / max(1, sum(c.isalpha() for c in line))
+            cols = max(20, int(width_px / (6.9 + 2.3 * caps)))
             out += textwrap.wrap(line, cols, subsequent_indent="  ") or [""]
         return out
 

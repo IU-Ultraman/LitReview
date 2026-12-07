@@ -293,3 +293,10 @@ uv run pytest                                     # 假实现，不联网
 LITREVIEW_REGRESSION_DATA="<2026 文件夹>" uv run pytest tests/test_regression_*.py
 uv run ruff check src tests scripts
 ```
+
+整个网页窗口的端到端测试：`scripts/gui_test/run.py` 新建一个范围综述，在网页上逐个点按钮跑完所有阶段（Playwright）。AI 用真实模型（需要设置 OpenRouter key），审稿人由 `people.py` 模拟，按 2026 综述当时的决定填表。它的输入是用本地脚本从 2026 文件夹生成的一套数据（kit），这个脚本不在仓库里。
+
+```bash
+uv run --with playwright python scripts/gui_test/run.py <kit> --name gui-test
+# 第一次：uv run --with playwright playwright install chromium（或者用 --chromium <路径>）
+```

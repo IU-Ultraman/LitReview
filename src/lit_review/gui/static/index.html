@@ -489,7 +489,7 @@ function render() {
   side.append(el("div", {class: "side-foot"},
     el("div", {}, el("small", {}, "Reviewers  "), p.reviewers.join(", ") || "none yet"),
     el("div", {}, el("small", {}, "Adjudicator  "), p.adjudicator || "none yet"),
-    p.deviations ? el("div", {style: "color:var(--amber)"}, `${p.deviations} deviations from the guidelines`) : null));
+    p.deviations ? el("div", {style: "color:var(--amber)"}, `${p.deviations} deviation${p.deviations === 1 ? "" : "s"} from the guidelines`) : null));
   showStage(p.stages.find(s => s.name === selected), p.stages.findIndex(s => s.name === selected), p.stages.length);
   setBusy(busy);
 }
@@ -531,7 +531,14 @@ function showStage(s, i, total) {
                                             : [el("span", {}, sentence(o.command))])) : null),
       step.actions.length ? el("div", {class: "go"}, step.actions.map(a => actionButton(s.name, a, true))) : null));
   }
-  if (s.waiting_for.length) {
+  if (s.waiting_for.length && s.name === "retrieval") {
+    w.append(el("div", {class: "card box warn"}, el("h4", {}, icon("clock"), "Full texts still to find"),
+      el("p", {style: "margin:0 0 8px;font-size:13px;color:var(--text-2)"}, "Save each in the fulltexts folder under its number " +
+        "(e.g. 12.pdf), then Upload the full texts in the fulltexts folder; mark the ones you cannot get unavailable. " +
+        "The whole list, with links: fulltexts/to-find.csv (List the full texts to find)."),
+      el("ul", {class: "lines files"}, s.waiting_for.map(x => el("li", {}, x))),
+      el("div", {style: "margin-top:10px"}, el("button", {class: "btn", onclick: () => openPath("fulltexts")}, icon("folder"), "Open the fulltexts folder"))));
+  } else if (s.waiting_for.length) {
     w.append(el("div", {class: "card box warn"}, el("h4", {}, icon("clock"), "Waiting for these sheets to come back"),
       el("p", {style: "margin:0 0 8px;font-size:13px;color:var(--text-2)"}, "Send them from sheets/outbox; put the filled ones in sheets/inbox, then Import sheets."),
       el("ul", {class: "lines files"}, s.waiting_for.map(x => el("li", {}, x))),
@@ -809,6 +816,8 @@ $("#clearlog").addEventListener("click", () => { $("#log").replaceChildren(); $(
   // a command still running (the page was reloaded): follow it
   try { const job = await api("/api/job"); if (job && job.running) { logCommand(job.argv); await waitJob(); } } catch (e) { /* none */ }
 })();
+// back from the file manager or a spreadsheet (e.g. sheets dropped in sheets/inbox): the state again
+window.addEventListener("focus", () => { if (!busy && !document.querySelector(".modal-bg")) refresh(); });
 </script>
 </body>
 </html>

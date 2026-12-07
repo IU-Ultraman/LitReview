@@ -31,7 +31,7 @@ from lit_review.core import keys
 from lit_review.core.project import CONFIG, REVIEW_TYPES, Project, locate, reviews_home
 from lit_review.gui import actions as A
 from lit_review.gui import availability
-from lit_review.stages import protocol
+from lit_review.stages import extraction, protocol
 from lit_review.workflow import KINDS, status, title
 
 STATIC = Path(__file__).parent / "static"
@@ -231,6 +231,8 @@ class App:
             self.project.folders()
             if a.key == "open-drafting":  # written with the default instructions the first time
                 protocol.drafting_file(self.project)
+            if a.key == "open-form" and not path.exists():  # the template, to edit before confirming
+                path.write_text(extraction.FORM_TEMPLATE)
             if not path.exists():
                 raise ValueError(f"{a.opens} does not exist yet: the stage's first command writes a template")
             if path.suffix in EDITABLE:
@@ -324,12 +326,15 @@ def make_handler(app: App, token: str, port_holder: dict):
             pass
 
         def _send(self, code: int, body: bytes, ctype: str) -> None:
-            self.send_response(code)
-            self.send_header("Content-Type", ctype)
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):  # the page was closed or reloaded meanwhile
+                pass
 
         def _json(self, obj, code: int = 200) -> None:
             self._send(code, json.dumps(obj, default=str).encode(), "application/json")

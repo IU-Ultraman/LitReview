@@ -3,9 +3,10 @@ They take their LLM as a LitKit `LLMClient` and locate the model's quotes with
 `litkit.evidence.locate`.
 
 Confidence is 0.9 for a value the protocol accepts and 0.5 for one that needs a person (LitKit's
-review threshold, 0.8, selects those). A value that does not fit its field's type, or whose quote
-cannot be located once, is recorded as not_reported with confidence 0.5 and the problem in
-extensions["lit-review"], so a person enters it.
+review threshold, 0.8, selects those). A quote may join several passages (with "..." or across
+sentences): each is looked for in the text. A value that does not fit its field's type, or none of
+whose quoted passages is found once, is recorded as not_reported with confidence 0.5, the model's
+value and the problem in extensions["lit-review"], so a person enters it.
 """
 from __future__ import annotations
 
@@ -29,11 +30,48 @@ from lit_review.core.config import Config
 from lit_review.impl import llm
 from lit_review.preparation import PIPELINE
 
-PROMPT_VERSION = "extraction-v1"
+PROMPT_VERSION = "extraction-v2"
 ACCEPT, REVIEW = 0.9, 0.5
 MAX_CHARS = 200_000  # article text sent to a model
 FIELDS_PER_CALL = 10  # fields an extractor fills in one call
 NOT_REPORTED = {"", "[nr]", "not reported"}
+
+# between passages: a location note ("(Results, p.6)", or any short note right after a sentence),
+# an ellipsis, or " | "
+PASSAGE_BREAK = re.compile(r"\s*\([^()]*\bp\.\s*\d+[^()]*\)\s*|(?<=[.!?])\s*\([^()]{1,80}\)\s*"
+                           r"|\s*(?:\.\.\.|…)\s*|\s+\|\s+")
+SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9(])")
+MIN_WORDS = 4  # a shorter passage is too likely to occur in several places
+
+
+def passages(quote: str) -> list[str]:
+    """The passages of a quote, without location notes and ellipses."""
+    return [x.strip(" .;|\"'") for x in PASSAGE_BREAK.split(quote) if len(x.split()) >= MIN_WORDS]
+
+
+def _find(text: str, document: Document) -> list:
+    """locate, then again with hyphens between letters dropped (a parser may have joined a
+    word split at a line-end hyphen: rule-|based -> rulebased)."""
+    spans = locate(text, document)
+    joined = re.sub(r"(?<=[A-Za-z])-(?=[A-Za-z])", "", text)
+    return spans if spans or joined == text else locate(joined, document)
+
+
+def locate_quote(quote: str, document: Document) -> tuple[list, str | None]:
+    """(spans of the passages found exactly once, problem if none is). A passage not found
+    whole (e.g. a page header in between) is looked for sentence by sentence."""
+    if not quote:
+        return [], "no quote"
+    spans, ambiguous = [], False
+    for x in passages(quote) or [quote]:
+        found = _find(x, document)
+        parts = [found] if found else [_find(y, document) for y in SENTENCE.split(x) if len(y.split()) >= MIN_WORDS]
+        spans += [f[0] for f in parts if len(f) == 1]
+        ambiguous |= any(len(f) > 1 for f in parts)
+    spans = list({(s.start, s.end): s for s in spans}.values())
+    if spans:
+        return spans, None
+    return [], "quote matches several places" if ambiguous else "quote not found in the text"
 
 
 class FieldAnswer(BaseModel):
@@ -58,7 +96,8 @@ EXTRACTOR_RULES = """You are extracting data from a scientific paper for a liter
 fields listed, one answer per field.
 Rules:
 - Base every answer SOLELY on the paper text. Never infer; never use outside knowledge.
-- quote: the one sentence of the text that states the value, copied character for character.
+- quote: one passage of the text that states the value, copied character for character: do not
+  join separate sentences, shorten it with "..." or paraphrase it.
 - If the text does not report a field, return an empty value and an empty quote.
 - Follow each field's type: a number only; yes or no; one of the allowed values; several values
   separated by ';'.
@@ -171,11 +210,9 @@ class DualExtractor:
                 value = coerce(raw, field)
             except ValueError as e:
                 problem = str(e)
-            spans = locate(quote, document) if quote else []
-            if problem is None and len(spans) != 1:
-                problem = ("no quote" if not quote else "quote not found in the text" if not spans
-                           else "quote matches several places")
-        reported = value is not None and problem is None
+            if value is not None:
+                spans, problem = locate_quote(quote, document)
+        reported = value is not None and problem is None  # LitKit: a reported value has evidence
         return ExtractionRecord(
             record_id=f"{document.document_id}:{field.name}:{role}", paper_id=document.paper_id,
             document_id=document.document_id, form_id=form.form_id, form_version=form.version, field=field.name,

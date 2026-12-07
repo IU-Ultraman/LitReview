@@ -61,6 +61,7 @@ class ExtractionRun(_Model):
     verification: Literal["every_record", "sample"]
     sample_fraction: float = Field(ge=0, le=1)
     adjudicate_corrections: bool
+    require_quotes: bool = False  # an AI value counts only with its quote found in the text
 
 
 class Extraction(_Model):

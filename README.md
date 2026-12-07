@@ -54,6 +54,8 @@ button; each button asks for what it needs (files, search strategy, round, ...) 
 `litreview` command, its output in the log at the bottom. The toolbar imports returned sheets,
 opens the sheets to send, makes the reports and exports the results.
 
+Step by step, with screenshots of a whole review: [docs/manual/README.md](docs/manual/README.md).
+
 ```bash
 uv run litreview gui                      # opens the last project, or: --project <name or folder>
 # --port 8765 (default), --no-browser: only print the address; Ctrl+C stops it
@@ -365,4 +367,14 @@ is rerun: the 2026 AI outputs are imported as LitReview records. What it reprodu
 uv run pytest                                     # fake implementations, no network
 LITREVIEW_REGRESSION_DATA="<2026 folder>" uv run pytest tests/test_regression_*.py
 uv run ruff check src tests scripts
+```
+
+The whole window, end to end: `scripts/gui_test/run.py` creates a new scoping review and runs every
+stage by clicking through the page (Playwright), with the real models (an OpenRouter key must be
+set) and simulated reviewers (`people.py`) who answer with the decisions of the 2026 review. Its
+input is a kit made from the 2026 folder by a local script that is not in the repository.
+
+```bash
+uv run --with playwright python scripts/gui_test/run.py <kit> --name gui-test
+# once: uv run --with playwright playwright install chromium (or --chromium <path>)
 ```

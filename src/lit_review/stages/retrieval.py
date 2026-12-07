@@ -86,6 +86,12 @@ def upload_folder(project: Project, folder: Path, *, run_id: str) -> tuple[list[
 TO_FIND = "to-find.csv"  # in fulltexts/
 
 
+def _to_save(project: Project, paper_ids: list[str]) -> list[str]:
+    """'<number>.pdf  <title>' per paper, by number: the files to save in fulltexts/."""
+    ns, titles = prep.numbers(project.data), {p.paper_id: p.title for p in prep.papers(project.data)}
+    return [f"{ns[p]}.pdf  {titles.get(p, p)[:90]}" for p in sorted(paper_ids, key=lambda p: ns[p])]
+
+
 def to_find(project: Project) -> tuple[Path, int]:
     """Writes fulltexts/to-find.csv: the papers whose full text is sought and not retrieved yet,
     by number, with a link to look for it; save each as fulltexts/<number>.pdf, then upload the
@@ -193,7 +199,7 @@ class RetrievalStage:
                 Action("litreview fulltext list", "the missing full texts by number"),
                 Action("litreview fulltext upload-folder", "the files in fulltexts/, named <number>.pdf"),
                 Action("litreview fulltext unavailable <paper> --reason <reason>", f"reasons: {', '.join(REASONS)}")],
-                waiting_for=missing[:20], details=details)
+                waiting_for=_to_save(project, missing)[:20], details=details)
         if c.get("retrieved, not parsed"):
             return StageState("in-progress", f"{c['retrieved, not parsed']:,} full texts not parsed",
                               [Action("litreview fulltext parse")], details=details)
