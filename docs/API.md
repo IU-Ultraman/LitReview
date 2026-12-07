@@ -4,8 +4,8 @@ The functions behind the `litreview` command line, for use from Python. For how 
 see the [README](../README.md) and the [guide](GUIDE.md).
 
 LitReview is built on [LitKit](https://github.com/IU-Ultraman/LitKit) (pinned: `2198384`, 0.1.0)
-and works for any set of articles: primary studies, reviews, or any other papers. A systematic or
-scoping review (search, screening on criteria, PRISMA counts) is one way to use it; reading a
+and works for any set of articles: primary studies, reviews, or any other papers. A scoping review
+(search, screening on criteria, PRISMA-ScR counts) is one way to use it; reading a
 given set of papers by study type is another. [`DESIGN.md`](DESIGN.md) explains the design.
 
 ## Packages
@@ -13,12 +13,12 @@ given set of papers by study type is another. [`DESIGN.md`](DESIGN.md) explains 
 | Part | What it holds |
 | --- | --- |
 | `preparation.py`, `classification.py`, `extraction.py`, `review.py`, `report.py`, `store.py` | the step functions below, one file per LitKit module: they take the project's data folder and an implementation, and store LitKit records |
-| `stages/` | one module per stage of a review (protocol, identification, screening, retrieval, extraction, appraisal, effects): its state, gates, sheets and deviations |
+| `stages/` | one module per stage of a review (protocol, identification, screening, retrieval, extraction, appraisal): its state, gates, sheets and deviations |
 | `core/` | the project and its settings (`project.py`, `config.py`, `editing.py`, `keys.py`), sampling, agreement (Cohen's κ), gates, human policies, sheets |
 | `workflow.py` | the stages in order, `status` and `next` |
 | `cli.py` | the `litreview` command line |
 | `gui/` | the browser window (`litreview gui`): server, actions, availability, page |
-| `reports/`, `synthesis.py`, `meta.py`, `export.py` | HTML reports and the PRISMA diagram, results tables, meta-analysis, `litreview export` |
+| `reports/`, `synthesis.py`, `export.py` | HTML reports and the PRISMA-ScR diagram, results tables, `litreview export` |
 | `impl/` | the built-in implementations of LitKit's interfaces |
 
 ## Pipeline at a glance
@@ -305,7 +305,6 @@ model.
 | `test_gui.py` | The browser window's actions and its server, over HTTP. |
 | `test_editing.py` | The settings form over `review.toml`. |
 | `test_impl_*.py` | Each built-in implementation: export import and dedup, API searchers, retrieval, parsers, the LLM classifiers and extractor (scripted replies), replay. |
-| `test_meta.py` | Meta-analysis against published reference values. |
 | `test_regression_*.py` | Regression on a real review's data, which stays outside the repository (skipped without `LITREVIEW_REGRESSION_DATA`). |
 
 The whole browser window, end to end with real models: `scripts/gui_test/run.py` (README, Tests).

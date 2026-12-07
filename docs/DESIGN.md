@@ -2,8 +2,8 @@
 
 Goal: review literature of any kind (primary studies, reviews, or any other set of
 papers): find or take the papers, put them into categories, read the full texts, and
-extract data into a table. A systematic or scoping review (search, screening on criteria,
-PRISMA counts) is one way to use it; reading a given set of papers by study type is
+extract data into a table. A scoping review (search, screening on criteria, PRISMA-ScR
+counts) is one way to use it; reading a given set of papers by study type is
 another. Every step uses LitKit (pinned `2198384`, 0.1.0) and stores LitKit types; the
 review workflow on top of the steps (stages, gates, sheets, command line, browser window,
 reports) is described in [`WORKFLOW.md`](WORKFLOW.md), with defaults in
