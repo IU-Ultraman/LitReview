@@ -4,9 +4,10 @@ Goal: review literature of any kind (primary studies, reviews, or any other set 
 papers): find or take the papers, put them into categories, read the full texts, and
 extract data into a table. A systematic or scoping review (search, screening on criteria,
 PRISMA counts) is one way to use it; reading a given set of papers by study type is
-another. Every step uses LitKit (pinned `2198384`, 0.1.0) and stores LitKit types.
-Implementations (searchers, classifiers, extractors, ...) come later; this repo fixes the
-structure.
+another. Every step uses LitKit (pinned `2198384`, 0.1.0) and stores LitKit types; the
+review workflow on top of the steps (stages, gates, sheets, command line, browser window,
+reports) is described in [`WORKFLOW.md`](WORKFLOW.md), with defaults in
+[`defaults.toml`](../src/lit_review/defaults.toml).
 
 LitKit offers two kinds of things:
 
@@ -22,13 +23,14 @@ LitKit offers two kinds of things:
 ## What lives where
 
 LitKit holds the interfaces (data types, entry points, checks, evidence locating, review and
-evaluation functions) and the implementations every pipeline needs in the same form, in
-`litkit.preparation`, each in the file of its step (stubs for now): `search` (PubMed, Europe PMC
-and arXiv searchers, RIS importer, `deduplicate`), `retrieval` (Europe PMC open access) and
-`parsing` (JATS, PDF).
-They depend only on a data source or file format, not on a review. This pipeline's `impl/` holds
-what is its own: the classifiers (prompts, screening protocol) and the form designer and
-extractor. A new implementation goes into LitKit when two pipelines need the same one.
+evaluation functions). The implementations every pipeline needs in the same form have their
+place in `litkit.preparation`, each in the file of its step, where they are stubs; the working
+versions are in this pipeline's `impl/` until they move to LitKit: the PubMed, Europe PMC and
+arXiv searchers (`search_api.py`), the export importer and `deduplicate` (`search.py`), the
+Europe PMC retriever (`retrieval.py`) and the PDF, JATS and HTML parsers (`parsing.py`). They
+depend only on a data source or file format, not on a review. What is this pipeline's own: the
+classifiers (prompts, screening protocol), the form designer and the extractors. A new
+implementation goes into LitKit when two pipelines need the same one.
 
 ## Layout
 
@@ -42,9 +44,10 @@ src/lit_review/
 ├── review.py          reviewer sheets (CSV) and stored judgments, used by modules 2 and 3
 ├── report.py          counts per step and task (PRISMA numbers for a screening review)
 ├── store.py           JSONL storage
-└── impl/              this pipeline's own implementations (stubs: NotImplementedError)
+├── stages/ core/ workflow.py cli.py gui/ reports/   the review workflow on top (WORKFLOW.md)
+└── impl/              built-in implementations: search import + dedup, API searches, retrieval, parsing, LLM classifiers and extractors
     ├── classifiers.py LLMClassifier(client), DualReviewerClassifier(client) (Classifier)
-    └── extractors.py  LLMFormDesigner(client) (FormDesigner); LLMFormExtractor(client) (FormExtractor)
+    └── extractors.py  LLMFormDesigner(client) (FormDesigner); SingleExtractor(client), DualExtractor(client) (FormExtractor)
 ```
 
 Dependencies run one way: preparation ← classification ← extraction ← report. Each step
@@ -60,9 +63,9 @@ The steps are building blocks; a review uses the ones it needs, in this order.
 | Step | LitKit | Implementation needed | Output |
 | --- | --- | --- | --- |
 | Papers: search | `search`; manual searches via `SearchImporter.load` | `Searcher`, `SearchImporter` | `search_results.jsonl` |
-| Papers: deduplication | `DedupResult` (LitKit's `deduplicate` is a stub) | LitKit `search.deduplicate` (a stub), or any function returning the full `DedupResult` | `dedup.json`, `papers.jsonl` |
+| Papers: deduplication | `DedupResult` | `impl/search.py` `deduplicate`, or any function returning the full `DedupResult` | `dedup.json`, `papers.jsonl` |
 | Papers: given set (instead of the two above) | `Paper` records | — | `papers.jsonl` |
-| Tasks | `ClassificationTask`: labels, optional criteria, `input` abstract or full text; `screening_tasks(criteria.md)` gives `abstract-screening` and `fulltext-screening` | — | `tasks.json` |
+| Tasks | `ClassificationTask`: labels, optional criteria, `input` abstract or full text; `screening_tasks_from_prompts(abstract, fulltext)` gives `abstract-screening` and `fulltext-screening` from the two screening prompts | — | `tasks.json` |
 | Classification on abstracts | `classify(..., documents=...)`; abstracts become documents with `Document.from_abstract` so evidence can be located | `Classifier` | `classification/<task_id>/decisions.jsonl` |
 | Full-text retrieval | `retrieve`; `register_upload` for `needs_upload`, `mark_not_retrieved` when a paper cannot be obtained | `Retriever` | `retrieval.jsonl`, `files/` |
 | Parsing | `parse` | `Parser` | `documents.jsonl` |
@@ -93,21 +96,10 @@ A corrected extraction value must fit its field's type; one that does not is lef
 logged in `failures.jsonl`. Sheet format, reviewer assignment and blinding are this
 pipeline's choices.
 
-## Optional (skipped in the first version; nothing depends on them)
+## Optional
 
-- Snowballing: `snowball` returns citation edges and `SearchLead`s; accepted papers are
-  deduplicated and then classified.
-- Evaluation: with human labels, `evaluate_classifier` and `score_extraction` compare
-  implementations; `cohen_kappa` measures agreement.
-
-## Not yet
-
-CLI (it needs real implementations to choose from), UI, calibration gates (e.g. κ ≥ 0.8),
-risk of bias, meta-analysis.
-
-## Build order
-
-1. Skeleton and storage with fake implementations; tests run a screening review and a
-   study-type review of given papers. **Done.**
-2. Stubs for every implementation in `impl/`, each raising `NotImplementedError`. **Done.**
-3. Fill in one stub at a time and use it in place of the matching fake, adding a test for each.
+- Snowballing: LitKit's `snowball` returns citation edges and `SearchLead`s; accepted papers
+  would be deduplicated and then classified. Not used by this pipeline.
+- Evaluation: Cohen's κ between reviewers, and between the AI and the reviewers' consensus,
+  uses LitKit's `cohen_kappa`; `evaluate_classifier` and `score_extraction` compare
+  implementations on human labels.

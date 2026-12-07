@@ -1,0 +1,122 @@
+# Default review.toml. `litreview init` copies this file into a new project; a project's
+# review.toml only needs the values it changes, the rest come from here. The code reads every
+# threshold and size from these settings and has no numbers of its own.
+#
+# Defaults follow the current guidelines (PRISMA 2020, PRISMA-ScR, JBI Manual ch. 10, Cochrane
+# MECIR, RAISE); docs/WORKFLOW.md §2 lists the source of each. Values marked "team" are not set
+# by any guideline and were chosen by the team. A project may change any value; every value
+# weaker than the default is listed as a deviation by `litreview status`.
+
+[review]
+type = "scoping"                 # scoping | systematic (systematic: appraisal on)
+reviewers = []                   # e.g. ["Zhaohui", "Qinglin"]; at least two
+adjudicator = ""                 # third person for disagreements; needed before the first conflict
+seed = 42
+
+[protocol]
+registration = ""                # e.g. an OSF id; empty is a deviation (PRISMA-ScR item 5)
+prompts = "ai"                   # ai: the AI drafts the two screening prompts from protocol.md
+                                 #   (litreview protocol draft-prompts), then the team edits them
+                                 # manual: the team writes them from the templates
+
+[implementations]                # "module:function"; each function takes the Config
+classifier = "lit_review.impl.classifiers:classifier"   # returns a LitKit Classifier
+extractor = "lit_review.impl.extractors:extractor"      # returns a LitKit FormExtractor
+search_importer = "lit_review.impl.search:importer"     # returns a LitKit SearchImporter (search add)
+searchers = "lit_review.impl.search_api:searchers"      # returns {name: raw_dir -> LitKit Searcher} (search run)
+dedup = "lit_review.impl.search:dedup"                  # returns a function list[Paper] -> DedupResult
+retrievers = "lit_review.impl.retrieval:retrievers"     # returns a list of LitKit Retrievers
+parsers = "lit_review.impl.parsing:parsers"             # returns a list of LitKit Parsers
+
+[llm]                            # models for the built-in classifier and extractor (OpenRouter,
+                                 # OPENROUTER_API_KEY); names from LitKit's model registry
+[llm.strategy]                   # per task: single | dual
+abstract = "single"              # single: one model (reviewer_a / extractor_a); the papers it is
+fulltext = "single"              #   unsure about go to a person
+extraction = "single"            # dual: models A and B; when they disagree or either is unsure,
+                                 #   each reconsiders with the other's reasoning, then a judge
+[llm.models]                     # operation -> model; "screening.*" serves both screening stages,
+                                 # "abstract.*" / "fulltext.*" (e.g. "abstract.reviewer_a") override it
+"screening.reviewer_a" = "claude_haiku_4_5"
+"screening.reviewer_b" = "gemini_2_5_flash"
+"screening.judge" = "claude_sonnet_4_6"
+"extraction.extractor_a" = "claude_haiku_4_5"
+"extraction.extractor_b" = "gemini_2_5_flash"
+"extraction.judge" = "claude_sonnet_4_6"
+"protocol.prompts" = "claude_sonnet_4_6"        # drafts the screening prompts from protocol.md
+
+# ---------------------------------------------------------------- abstract screening
+[stages.abstract.calibration]    # pilot: both reviewers, same papers, independent
+round_size = 25                  # JBI: random sample of 25 titles/abstracts
+min_rounds = 2                   # team
+blind = true                     # reviewers do not see the AI decision
+kappa_threshold = 0.80           # team: Cohen's kappa between the two reviewers
+agreement_threshold = 0.75       # JBI: start screening at >= 75% agreement
+gate_on = "latest"               # latest (the latest round must pass) | pooled (all rounds together)
+
+[stages.abstract.validation]     # AI against human consensus, before the full run
+required = false                 # team: optional; true = the full run waits for a passed validation
+size = 100                       # team (2026 review size)
+reviewers_per_paper = 2          # 2: both reviewers label every paper, disagreements adjudicated
+blind = true
+kappa_threshold = 0.80           # team: AI vs human consensus
+min_sensitivity = 0.95           # team: share of consensus includes the AI does not exclude
+unsure = "as_include"            # how the gate counts an AI unsure: as_include | as_labelled | drop
+                                 # | leaning (the decision the model leaned to, as 2026 scored it)
+
+[stages.abstract.screening]
+human_policy = "ai_as_second_reviewer"   # ai_as_second_reviewer | dual_human | ai_plus_uncertain
+route_to_human = ["unsure"]              # ai_plus_uncertain: AI labels sent to a person
+audit_fraction = 0.10                    # ai_plus_uncertain: share of AI-only excludes re-checked (team)
+require_reasons = []                     # labels a person must give criteria for
+
+# ---------------------------------------------------------------- full-text screening
+[stages.fulltext.calibration]
+round_size = 10                  # team (no guideline number for full text)
+min_rounds = 2
+blind = true
+kappa_threshold = 0.80
+agreement_threshold = 0.75
+gate_on = "latest"
+
+[stages.fulltext.validation]
+required = false
+size = 80                        # team (2026 review size)
+reviewers_per_paper = 2
+blind = true
+kappa_threshold = 0.80
+min_sensitivity = 0.95
+unsure = "as_include"
+
+[stages.fulltext.screening]
+human_policy = "ai_as_second_reviewer"
+route_to_human = ["unsure"]
+audit_fraction = 0.10
+require_reasons = ["exclude"]    # PRISMA 2020 flow: reports excluded, with reasons
+
+# ---------------------------------------------------------------- data extraction (charting)
+[stages.extraction.pilot]        # JBI 10.2.7: test the form on two or three sources
+size = 3
+reviewers = 2                    # the two reviewers and the AI extract the same papers
+field_agreement_threshold = 0.80 # team: per required field, AI vs reviewer consensus
+max_rounds = 3                   # team: then the form must be revised by hand
+
+[stages.extraction.run]
+verification = "every_record"    # every_record | sample (JBI: one extracts, another verifies)
+sample_fraction = 1.0            # share of records verified when verification = "sample"
+adjudicate_corrections = true    # a disputed correction goes to the adjudicator
+require_quotes = false           # true: an AI value counts only with its quote found in the text;
+                                 # false: a value whose quote is not found is kept, for the checker
+
+# ---------------------------------------------------------------- appraisal
+[stages.appraisal]
+enabled = false                  # PRISMA-ScR item 12: optional; always on for systematic reviews
+tool = ""                        # the tool's name for the Methods text, e.g. RoB 2; its domains are
+                                 # protocol/appraisal_tool.md (litreview appraise export writes a template)
+reviewers_per_paper = 2
+
+# ---------------------------------------------------------------- results (PRISMA-ScR 18, 20, 21)
+[synthesis]                      # reports/synthesis.html and results/10-synthesis/ (litreview export)
+characteristics = []             # form fields in the characteristics table; [] = every field
+summarize = []                   # form fields summarized value by value; [] = every non-text field
+figures = []                     # form fields drawn as charts (results/figures/); [] = those summarized

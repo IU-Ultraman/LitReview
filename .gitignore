@@ -8,5 +8,8 @@ build/
 dist/
 .env
 
+# review projects (litreview init <name>): their data stays out of git
+reviews/
+
 # Lockfile is the source of truth for pinned versions (overrides a global *.lock ignore)
 !uv.lock

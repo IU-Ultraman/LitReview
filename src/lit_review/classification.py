@@ -50,7 +50,8 @@ def final_file(task_id: str) -> str:
 def screening_tasks(text: str) -> list[ClassificationTask]:
     """Preset for relevance screening (e.g. a systematic or scoping review) from criteria.md:
     '## Question' (free text), '## Inclusion' and '## Exclusion' (one criterion per line,
-    '- ' or '1. '; they become I1.., E1..). Gives "abstract-screening" and
+    '- ' or '1. '; they become I1.., E1..), and optionally '## Full-text exclusion' (FT1..,
+    checks that need the full text; full-text task only). Gives "abstract-screening" and
     "fulltext-screening" (full-text exclusions must cite criteria)."""
     sections: dict[str, list[str]] = defaultdict(list)
     current = None
@@ -60,15 +61,64 @@ def screening_tasks(text: str) -> list[ClassificationTask]:
         elif current and line.strip():
             sections[current].append(line.strip())
 
-    def criteria(name: str, prefix: str) -> list[Criterion]:
-        return [Criterion(id=f"{prefix}{i}", kind=name, text=re.sub(r"^(\d+\.|-)\s*", "", t))
+    def criteria(name: str, prefix: str, kind: str | None = None) -> list[Criterion]:
+        return [Criterion(id=f"{prefix}{i}", kind=kind or name, text=re.sub(r"^(\d+\.|-)\s*", "", t))
                 for i, t in enumerate(sections[name], start=1)]
 
     common = {"instructions": "\n".join(sections["question"]), "labels": ["include", "exclude", "unsure"],
-              "criteria": criteria("inclusion", "I") + criteria("exclusion", "E"), "abstain_label": "unsure"}
-    return [ClassificationTask(task_id="abstract-screening", input="abstract", **common),
+              "abstain_label": "unsure"}
+    both = criteria("inclusion", "I") + criteria("exclusion", "E")
+    fulltext_only = criteria("full-text exclusion", "FT", "exclusion")
+    return [ClassificationTask(task_id="abstract-screening", input="abstract", criteria=both, **common),
             ClassificationTask(task_id="fulltext-screening", input="fulltext", reasons_required_for=["exclude"],
-                               **common)]
+                               criteria=both + fulltext_only, **common)]
+
+
+PROMPT_FILES = {"abstract": "prompts/abstract.md", "fulltext": "prompts/fulltext.md"}  # under protocol/
+# a criterion starts a line: "I1. ...", "- **E2. ...**", "**FT3. ...**" (sub-items such as "I2a." do not)
+CRITERION = re.compile(r"^[\s>*-]*\**\s*(I|E|FT)(\d+)\.\s*\**\s*(.*)$")
+
+
+def prompt_criteria(text: str) -> list[Criterion]:
+    """The criteria a screening prompt defines, in order: each I<n> / E<n> / FT<n> that starts a
+    line, its text the rest of that line (the details below it stay in the prompt)."""
+    out: dict[str, Criterion] = {}
+    for line in text.splitlines():
+        if m := CRITERION.match(line):
+            prefix, n, rest = m.groups()
+            cid = f"{prefix}{n}"
+            if cid not in out:
+                kind = "inclusion" if prefix == "I" else "exclusion"
+                out[cid] = Criterion(id=cid, kind=kind, text=re.sub(r"\*\*", "", rest).strip(" —-") or cid)
+    return list(out.values())
+
+
+def screening_tasks_from_prompts(abstract: str, fulltext: str) -> list[ClassificationTask]:
+    """The two screening tasks from their prompts (protocol/prompts/abstract.md and fulltext.md):
+    each prompt is given to the model whole, and the criteria it defines are the ids decisions
+    cite. Both stages screen against the same inclusion and exclusion criteria (the same ids, the
+    wording may differ by stage); full-text exclusions (FT<n>) belong to the full-text prompt.
+    ValueError when they do not."""
+    a, f = prompt_criteria(abstract), prompt_criteria(fulltext)
+    ids = lambda cs, p: [c.id for c in cs if re.fullmatch(rf"{p}\d+", c.id)]
+    problems = []
+    for name, cs in (("abstract", a), ("fulltext", f)):
+        if not ids(cs, "I"):
+            problems.append(f"prompts/{name}.md defines no inclusion criterion (a line starting I1.)")
+    if ids(a, "FT"):
+        problems.append(f"prompts/abstract.md defines full-text exclusions ({', '.join(ids(a, 'FT'))}): they "
+                        "belong to prompts/fulltext.md")
+    for p, what in (("I", "inclusion"), ("E", "exclusion")):
+        if set(ids(a, p)) != set(ids(f, p)):
+            problems.append(f"the {what} criteria differ: prompts/abstract.md has {', '.join(ids(a, p)) or 'none'}, "
+                            f"prompts/fulltext.md has {', '.join(ids(f, p)) or 'none'}")
+    if problems:
+        raise ValueError("; ".join(problems))
+    common = {"labels": ["include", "exclude", "unsure"], "abstain_label": "unsure"}
+    return [ClassificationTask(task_id="abstract-screening", input="abstract", instructions=abstract.strip(),
+                               criteria=a, **common),
+            ClassificationTask(task_id="fulltext-screening", input="fulltext", instructions=fulltext.strip(),
+                               reasons_required_for=["exclude"], criteria=f, **common)]
 
 
 def tasks(data: Path) -> dict[str, ClassificationTask]:
@@ -99,10 +149,16 @@ def decisions(data: Path, task_id: str) -> list[Classification]:
     return list(latest(current, lambda d: d.paper_id).values())
 
 
+PEOPLE = "people"  # source_decision_id prefix of a final decision made by people alone (no AI decision)
+
+
 def finals(data: Path, task_id: str) -> list[FinalClassification]:
-    """Final decisions made from the current decisions (stale ones no longer count)."""
+    """Final decisions made from the current decisions, or by people alone under the current
+    task version (stale ones no longer count)."""
     current = {d.decision_id for d in decisions(data, task_id)}
-    return [f for f in load(data / final_file(task_id), FinalClassification) if f.source_decision_id in current]
+    people = f"{PEOPLE}:{load_task(data, task_id).hash()}:"
+    return [f for f in load(data / final_file(task_id), FinalClassification)
+            if f.source_decision_id in current or f.source_decision_id.startswith(people)]
 
 
 def with_label(data: Path, task_id: str, label: str) -> set[str]:
@@ -111,11 +167,13 @@ def with_label(data: Path, task_id: str, label: str) -> set[str]:
 
 
 def classify_papers(data: Path, task_id: str, classifier: Classifier, *, run_id: str,
-                    paper_ids: set[str] | None = None, limit: int | None = None) -> StepResult[Classification]:
+                    paper_ids: set[str] | None = None, limit: int | None = None,
+                    redo: bool = False) -> StepResult[Classification]:
     """Classifies the given papers (default: all) that have no current decision on their
-    current document. An abstract task reads the search record (`Document.from_abstract`); a
-    full-text task only papers with a parsed full text. A revised abstract or a re-parsed
-    full text is classified again."""
+    current document (redo: also those that have one, e.g. with another classifier). An
+    abstract task reads the search record (`Document.from_abstract`); a full-text task only
+    papers with a parsed full text. A revised abstract or a re-parsed full text is classified
+    again."""
     task = load_task(data, task_id)
     ps = [p for p in papers(data) if paper_ids is None or p.paper_id in paper_ids]
     if task.input == "abstract":
@@ -126,8 +184,8 @@ def classify_papers(data: Path, task_id: str, classifier: Classifier, *, run_id:
         docs = {p.paper_id: full[p.paper_id] for p in ps if p.paper_id in full}
     # done: a current decision on the paper's current document, or made from metadata alone
     # (document_id None, e.g. from PubMed publication types)
-    done = {d.paper_id for d in decisions(data, task_id) if d.paper_id in docs
-            and d.document_id in (None, docs[d.paper_id].document_id)}
+    done = set() if redo else {d.paper_id for d in decisions(data, task_id) if d.paper_id in docs
+                               and d.document_id in (None, docs[d.paper_id].document_id)}
     todo = [p for p in ps if p.paper_id in docs and p.paper_id not in done][:limit]
     return save(data, classify(todo, task, classifier, run_id=run_id, documents=docs), decisions_file(task_id))
 

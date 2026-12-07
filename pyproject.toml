@@ -3,13 +3,28 @@ name = "lit-review"
 version = "0.1.0"
 description = "Literature review pipeline built on LitKit modules"
 readme = "README.md"
+authors = [
+    { name = "Zhaohui Wang", email = "zw91@iu.edu" },
+    { name = "Yu Huang", email = "yh60@iu.edu" },
+]
 requires-python = ">=3.11"
 dependencies = [
+    "httpx>=0.28.1",
     "litkit @ git+https://github.com/IU-Ultraman/LitKit@2198384bf19ff4a9c1503b35c76018b1a757b6dc",
+    "matplotlib>=3.11.2",
+    "pypdf>=7.1.1",
+    "tomlkit>=0.15.3",
 ]
 
+[project.scripts]
+litreview = "lit_review.cli:main"
+
 [dependency-groups]
-dev = ["pytest>=8.0", "ruff>=0.4"]
+dev = [
+    "pytest>=8.0",
+    "python-calamine>=0.9.1",
+    "ruff>=0.4",
+]
 
 [build-system]
 requires = ["hatchling"]
