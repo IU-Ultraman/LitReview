@@ -107,6 +107,9 @@ def _button(a: A.Action, label: str, primary: bool, off: str | None) -> dict:
             "help": a.help or ("litreview " + " ".join(a.command) if a.command else a.opens)}
 
 
+# the types of review the window offers for a new project (the code knows more; only scoping is offered)
+OFFERED = {"scoping": "scoping review: maps the evidence on a broad question (JBI, PRISMA-ScR): data charting "
+                      "and a descriptive synthesis"}
 EDITABLE = {".md", ".toml", ".txt"}  # the project's text files, edited in the page
 
 
@@ -148,7 +151,7 @@ class App:
 
     def state(self) -> dict:
         busy = self.job is not None and self.job.running
-        base = {"busy": busy, "types": {k: v for k, v in REVIEW_TYPES.items()}, "home": str(reviews_home())}
+        base = {"busy": busy, "types": OFFERED, "home": str(reviews_home())}
         if self.project is None:
             return base | {"project": None}
         if busy:  # the command may be writing the project: the page keeps what it has

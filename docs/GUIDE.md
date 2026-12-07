@@ -55,8 +55,8 @@ You never pick a file in a dialog: the window looks in these folders.
 Screening cannot start until the protocol is locked. The AI writes the two screening prompts from
 your protocol; you read and correct them.
 
-1. Click the project name at the top left, then **New review…**. Choose **Scoping review**, give a
-   name, and **Create**.
+1. Click the project name at the top left, then **New review…**. **Scoping review** is selected
+   already; give a name and **Create**.
 2. Open **Settings**. Enter the **Reviewers** (at least two, one per line), the **Adjudicator** who
    settles disagreements, and the **registration** number if you have one (empty is listed as a
    deviation). Paste the **OpenRouter API key** once; it stays on this computer, never in the
@@ -65,7 +65,7 @@ your protocol; you read and correct them.
    the sources and the dates in the editor in the page, and **Save** (or Ctrl+S).
 
 ![The New review dialog with Scoping review selected](images/new-review.jpg)
-*New review: the type decides the stages and the guideline.*
+*New review: a scoping review, following the JBI Manual and PRISMA-ScR.*
 
 ![Review settings with reviewers Ana and Ben and adjudicator Chen](images/settings.jpg)
 *Settings: reviewers Ana and Ben, adjudicator Chen. A changed setting is marked.*
