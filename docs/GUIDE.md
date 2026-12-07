@@ -168,9 +168,12 @@ number.
 1. Press **Download open-access full texts**. In the test it found 12 of 38.
 2. Press **List the full texts to find (by number)**. It writes `fulltexts/to-find.csv`: number,
    file name, title, DOI and a link for each missing paper.
-3. Download each and save it in the `fulltexts` folder as `<number>.pdf`, e.g. `12.pdf`.
+3. Download each and save it in the `fulltexts` folder as `<number>.pdf`, e.g. `12.pdf` (JATS
+   `.xml` and `.html` full texts work too).
 4. Press **Upload the full texts in the fulltexts folder**. All of them are matched by number at
-   once.
+   once. You can upload in several goes: put in what you have, upload, and press it again when you
+   have more; papers that already have a full text are skipped, and files whose name is not a
+   paper's number are listed.
 5. For papers you cannot get, press **Mark full texts unavailable**, tick them, and give the reason
    (PRISMA reports it).
 6. Press **Parse full texts**: the PDFs become text the AI can read.
