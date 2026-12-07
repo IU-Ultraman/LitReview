@@ -1,4 +1,4 @@
-# Workflow: a full PRISMA / JBI review lifecycle
+# Workflow: the scoping review lifecycle (PRISMA-ScR, JBI)
 
 Settings and their defaults: [`src/lit_review/defaults.toml`](../src/lit_review/defaults.toml); a
 project's `review.toml` holds only the values it changes.
@@ -12,8 +12,8 @@ browser window (`litreview gui`) that runs the same commands.
 
 ## 1. Principles
 
-1. **Defaults come from the guidelines, not from past practice.** PRISMA 2020 and PRISMA-ScR say
-   what must be reported; the JBI Manual (ch. 10), Cochrane MECIR and the RAISE recommendations
+1. **Defaults come from the guidelines, not from past practice.** PRISMA-ScR (with the PRISMA 2020
+   items it builds on) says what must be reported; the JBI Manual (ch. 10), Cochrane MECIR and the RAISE recommendations
    (endorsed by Cochrane, Campbell, JBI and CEE) say how the work should be done. Where no
    guideline gives a number, the team sets it; the agreed reliability threshold is
    **κ ≥ 0.80**.
@@ -43,7 +43,7 @@ browser window (`litreview gui`) that runs the same commands.
 | R10 | Full texts excluded, with reasons | PRISMA 2020 flow and 16b | `screening` | A full-text exclude without a criterion cannot be imported |
 | R11 | Charting form piloted on two or three sources; one or two reviewers reported | JBI 10.2.7; PRISMA-ScR 10 | `extraction.pilot` | Extraction refuses to start until the form is confirmed and the pilot passes |
 | R12 | Data collected by two people, or one extracts and another verifies | MECIR C45–C46; JBI 10.2.7; PRISMA 2020 9 | `extraction.run` | Default: a person verifies every AI record (AI + human = two) |
-| R13 | Critical appraisal: optional for scoping reviews, required for systematic reviews | PRISMA-ScR 12; PRISMA 2020 11 | `appraisal` | On when `type = "systematic"`; two reviewers per study |
+| R13 | Critical appraisal: optional for scoping reviews | PRISMA-ScR 12 | `appraisal` | Off unless `[stages.appraisal] enabled = true`; then two reviewers per source |
 | R14 | Flow diagram, including updates and automation removals | PRISMA 2020 16a, flow diagram for updated reviews | `reports` | Generated from the data, split by search round |
 | R15 | AI use reported transparently; humans stay responsible | RAISE | `audit`, `reports` | Every AI run records its classifier (strategy, models, prompt version); model calls and their cost go to `runs/llm_calls.jsonl`; every final decision records who made it |
 
@@ -60,7 +60,7 @@ lit_review/
 │   ├── agreement.py           % agreement, Cohen's κ with 95% CI, PABAK, 2×2, sensitivity, specificity
 │   ├── gates.py               consensus per sample (adjudication included) and the gate verdicts
 │   ├── policy.py              human policies (§5): who must judge each record, when to adjudicate
-│   ├── judged.py              items two reviewers judge independently, then adjudication (appraisal, effects, GRADE)
+│   ├── judged.py              items two reviewers judge independently, then adjudication (appraisal)
 │   ├── editing.py             the main settings of review.toml as a form (GUI)
 │   └── keys.py                the user's AI key, kept outside the project folder
 ├── stages/                    one module per stage, all with the Stage interface (base.py)
@@ -69,13 +69,11 @@ lit_review/
 │   ├── screening.py           one class, two instances: abstract and full text (uses classification.py)
 │   ├── retrieval.py           (uses preparation.py)
 │   ├── extraction.py          (uses extraction.py)
-│   ├── appraisal.py
-│   └── effects.py             systematic: effect data (uses meta.py) and GRADE certainty
+│   └── appraisal.py           optional critical appraisal
 ├── impl/                      built-in implementations named in [implementations]
 ├── reports/                   one HTML page per stage, PRISMA diagram, figures
 ├── gui/                       `litreview gui`: the browser window
 ├── synthesis.py               characteristics table and summaries of the charted data
-├── meta.py                    meta-analysis
 ├── export.py                  results/: every step as files
 ├── workflow.py                the ordered stage list for the review type; status and next step
 └── cli.py
@@ -102,15 +100,10 @@ command. A stage whose input is not there yet is `blocked`.
 **Shared parts, not copies.** `ScreeningStage` is one class with two instances, `abstract` and
 `fulltext`; calibration, validation and the full run are its parts, built on the shared `core`
 modules (sampling, sheets, agreement, gates, policy). Extraction uses the same sampling and
-sheets for its pilot, with its own agreement per field; appraisal, effect data and GRADE share
-`core/judged.py`. A new screening-like stage is a new instance, not new code.
+sheets for its pilot, with its own agreement per field; appraisal uses `core/judged.py`. A new screening-like stage is a new instance, not new code.
 
-The review type chooses the stage list:
-
-| Type | Stages |
-| --- | --- |
-| scoping | protocol → identification → abstract → retrieval → fulltext → extraction (→ appraisal if enabled) |
-| systematic | protocol → identification → abstract → retrieval → fulltext → extraction → appraisal → effects → certainty |
+The stages of a scoping review: protocol → identification → abstract → retrieval → fulltext →
+extraction (data charting), then appraisal if enabled.
 
 ## 4. Stages
 
@@ -223,20 +216,12 @@ kept for the checker, who sees the quote or its absence; with `true` it counts a
 
 ### 4.6 Appraisal
 
-Off for scoping reviews unless enabled; on for systematic reviews. The tool is
+Optional (PRISMA-ScR item 12): off unless `[stages.appraisal] enabled = true`. The tool is
 `protocol/appraisal_tool.md`, one domain per row with its judgements from best to worst. Two
-reviewers judge every study on every domain independently; disagreements go to the
-adjudicator. A study's overall judgement is its worst domain.
+reviewers judge every source on every domain independently; disagreements go to the
+adjudicator. A source's overall judgement is its worst domain.
 
-### 4.7 Effect data, meta-analysis and certainty (systematic reviews)
-
-The outcomes are `protocol/outcomes.md` (outcome, measure, design). Two reviewers chart every
-outcome's data from every included study independently, with adjudication (`effects`). The
-meta-analysis pools by inverse variance (fixed effect and DerSimonian-Laird random effects),
-with Q, τ², I² and Egger's test. Two reviewers judge every outcome on the GRADE domains, with
-adjudication (`certainty`).
-
-### 4.8 Reporting
+### 4.7 Reporting
 
 `litreview report` writes every stage report, the PRISMA flow diagram and the status page (§7);
 `litreview export` writes the whole review as files in `results/`.
@@ -255,7 +240,7 @@ adjudication (`certainty`).
 project name is a project under `reviews/` in the LitReview folder (or `$LITREVIEW_HOME`).
 
 ```
-litreview init <dir> [--type scoping|systematic]   the type is asked if not given
+litreview init <dir> --type scoping
 litreview gui [--port N] [--no-browser]   the browser window: every stage, its next step and actions
 litreview status                       every stage, what it waits for, deviations, the next command
 litreview next                         the next command only
@@ -274,9 +259,7 @@ litreview fulltext retrieve | list | upload <number> <file> | upload-folder [<fo
 litreview fulltext unavailable <number>... --reason <code> [--note] | parse
 litreview form confirm                     protocol/extraction_form.md; a changed form is a new version
 litreview extract pilot new|run-ai|withdraw | run [--force] | export | adjudicate
-litreview appraise export|adjudicate       critical appraisal, two reviewers per study and domain
-litreview effects export|adjudicate        systematic: effect data, two reviewers
-litreview certainty export|adjudicate      systematic: GRADE per outcome, two reviewers
+litreview appraise export|adjudicate       optional critical appraisal, two reviewers per source and domain
 litreview report [<name>...]
 litreview export                           results/: every step as CSV, start to end
 ```
@@ -327,9 +310,8 @@ Methods section.
 | `retrieval.html` | Sought, retrieved, not retrieved by reason |
 | `extraction.html` | Pilot agreement per round, fields below the threshold; checking and corrections by field |
 | `synthesis.html` | Characteristics of the included sources; the charted data field by field |
-| `appraisal.html` | Judgements by study and domain, overall per study |
-| `meta-analysis.html` | Per outcome: pooled effect, heterogeneity, forest plot; summary of findings with GRADE |
-| `prisma.html` | PRISMA 2020 / PRISMA-ScR flow diagram (SVG), by search round, with automation removals |
+| `appraisal.html` | Judgements by source and domain, overall per source (when appraisal is enabled) |
+| `prisma.html` | PRISMA-ScR flow diagram (SVG), by search round, with automation removals |
 | `status.html` | Overview, open items, every deviation with the requirement it touches |
 
 ## 8. Project layout
@@ -338,7 +320,7 @@ Methods section.
 <project>/
 ├── review.toml          only the settings that differ from defaults.toml
 ├── protocol/            protocol.md, prompts/abstract.md, prompts/fulltext.md, prompts/drafting.md,
-│                        extraction_form.md (appraisal_tool.md, outcomes.md)
+│                        extraction_form.md (appraisal_tool.md)
 ├── searches/            database exports to import; imported ones move to searches/imported/
 ├── fulltexts/           full texts found by hand, <number>.pdf; to-find.csv
 ├── data/                LitKit JSONL (search_results, papers, classification/, ...), plus

@@ -1,7 +1,7 @@
 # LitReview
 
-A command line and a browser window for running a scoping or systematic review the way
-PRISMA 2020, PRISMA-ScR and the JBI Manual ask: a locked protocol, searches in rounds, calibration of two human reviewers,
+A command line and a browser window for running a scoping review the way the JBI Manual and
+PRISMA-ScR ask: a locked protocol, searches in rounds, calibration of two human reviewers,
 validation of the AI against them, screening with a human policy, adjudication, and the
 counts and deviations to report. Built on [LitKit](https://github.com/IU-Ultraman/LitKit).
 
@@ -11,9 +11,9 @@ counts and deviations to report. Built on [LitKit](https://github.com/IU-Ultrama
 MEDLINE, BibTeX and CSV import; PubMed, Europe PMC and arXiv through their APIs) and
 deduplication; abstract and full-text screening (calibration, optional validation, the three
 human policies, adjudication); full-text retrieval (Europe PMC open access, PDFs saved by paper
-number) and parsing (PDF, JATS XML, HTML); data extraction (form, pilot, AI run, checking of
-every record); critical appraisal; the results tables, and for systematic reviews effect data,
-meta-analysis and GRADE; HTML reports with the PRISMA flow diagram; and the browser window. A
+number) and parsing (PDF, JATS XML, HTML); data charting (form, pilot, AI run, checking of
+every record); optional critical appraisal; the results tables; HTML reports with the PRISMA-ScR
+flow diagram; and the browser window. A
 whole scoping review can be run end to end through the window as a test (`scripts/gui_test/`).
 
 ## Documentation
@@ -22,7 +22,7 @@ whole scoping review can be run end to end through the window as a test (`script
 | --- | --- | --- |
 | [docs/GUIDE.md](docs/GUIDE.md) | the operator, in the browser window | a whole scoping review step by step, with screenshots: settings, protocol and prompts, searches, screening, full texts, charting, reports |
 | [docs/CLI_GUIDE.md](docs/CLI_GUIDE.md) | the operator, on the command line, and the team | the same review with the `litreview` commands, who does what (operator, reviewers, adjudicator), and common situations |
-| [docs/WORKFLOW.md](docs/WORKFLOW.md) | anyone checking the method | the stages, gates and rules (R1–R15) and the reason for each, from PRISMA 2020, PRISMA-ScR and the JBI Manual |
+| [docs/WORKFLOW.md](docs/WORKFLOW.md) | anyone checking the method | the stages, gates and rules (R1–R15) and the reason for each, from PRISMA-ScR and the JBI Manual (and the PRISMA 2020 items and Cochrane standards they draw on) |
 | [docs/DESIGN.md](docs/DESIGN.md) | developers | how the steps use LitKit: entry points, implementations, data, human review |
 | [docs/API.md](docs/API.md) | developers | the Python functions behind the commands, the packages, the built-in implementations, the tests |
 
@@ -101,8 +101,7 @@ next: litreview adjudicate abstract
 ### 0. Create the project and lock the protocol
 
 ```bash
-litreview init my-review --type scoping  # or --type systematic (asked if left out); in reviews/my-review of the
-                                         # LitReview folder, or give a path
+litreview init my-review --type scoping  # in reviews/my-review of the LitReview folder, or give a path
 cd my-review
 ```
 
@@ -111,7 +110,7 @@ Then edit two files:
 - **review.toml**: the names in `reviewers` (at least two) and `adjudicator` (the third person
   who settles disagreements), and `registration` if the protocol is registered. Any other
   setting you change from the defaults is listed as a deviation.
-- **protocol/protocol.md**: the protocol (question, PCC or PICO, sources, planned methods).
+- **protocol/protocol.md**: the protocol (question, PCC, sources, planned methods).
 
 With `[protocol] prompts = "ai"` (the default) the AI drafts the two screening prompts
 (`protocol/prompts/abstract.md`, `fulltext.md`: the criteria I1.., E1.., FT1.., decision rules and
@@ -221,14 +220,12 @@ round), `validate new fulltext` (80) and `validate run-ai fulltext`, then `scree
 litreview report                 # all reports into reports/; or name some: litreview report prisma status
 litreview export                 # the whole review, start to end, as CSV files in results/ (one folder per step)
                                  # results/10-synthesis + reports/synthesis.html: characteristics table, summaries
-                                 # results/figures: PRISMA flow, charts, forest plots (PDF, PNG 300 dpi, SVG)
-litreview appraise export|adjudicate      # critical appraisal (protocol/appraisal_tool.md), two reviewers
-litreview effects export|adjudicate       # systematic: effect data per study and outcome (protocol/outcomes.md)
-litreview certainty export|adjudicate     # systematic: GRADE per outcome; meta-analysis in reports/meta-analysis.html
+                                 # results/figures: PRISMA flow, charts (PDF, PNG 300 dpi, SVG)
+litreview appraise export|adjudicate      # optional critical appraisal (protocol/appraisal_tool.md), two reviewers
 ```
 
 One self-contained HTML file per report (open in a browser, mail to co-authors):
-`status.html`, `prisma.html` (the PRISMA 2020 / PRISMA-ScR flow diagram, split by search round),
+`status.html`, `prisma.html` (the PRISMA-ScR flow diagram, split by search round),
 `protocol.html`, `identification.html`, `retrieval.html`, and for each screening stage
 `<stage>-calibration.html`, `<stage>-validation.html` and `<stage>-screening.html`. Each stage
 report ends with a paragraph for the Methods section, generated from the data. The diagram

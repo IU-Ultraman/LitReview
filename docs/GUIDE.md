@@ -55,8 +55,8 @@ You never pick a file in a dialog: the window looks in these folders.
 Screening cannot start until the protocol is locked. The AI writes the two screening prompts from
 your protocol; you read and correct them.
 
-1. Click the project name at the top left, then **New review…**. Choose **Scoping review**, give a
-   name, and **Create**.
+1. Click the project name at the top left, then **New review…**. **Scoping review** is selected
+   already; give a name and **Create**.
 2. Open **Settings**. Enter the **Reviewers** (at least two, one per line), the **Adjudicator** who
    settles disagreements, and the **registration** number if you have one (empty is listed as a
    deviation). Paste the **OpenRouter API key** once; it stays on this computer, never in the
@@ -65,7 +65,7 @@ your protocol; you read and correct them.
    the sources and the dates in the editor in the page, and **Save** (or Ctrl+S).
 
 ![The New review dialog with Scoping review selected](images/new-review.jpg)
-*New review: the type decides the stages and the guideline.*
+*New review: a scoping review, following the JBI Manual and PRISMA-ScR.*
 
 ![Review settings with reviewers Ana and Ben and adjudicator Chen](images/settings.jpg)
 *Settings: reviewers Ana and Ben, adjudicator Chen. A changed setting is marked.*
@@ -168,9 +168,12 @@ number.
 1. Press **Download open-access full texts**. In the test it found 12 of 38.
 2. Press **List the full texts to find (by number)**. It writes `fulltexts/to-find.csv`: number,
    file name, title, DOI and a link for each missing paper.
-3. Download each and save it in the `fulltexts` folder as `<number>.pdf`, e.g. `12.pdf`.
+3. Download each and save it in the `fulltexts` folder as `<number>.pdf`, e.g. `12.pdf` (JATS
+   `.xml` and `.html` full texts work too).
 4. Press **Upload the full texts in the fulltexts folder**. All of them are matched by number at
-   once.
+   once. You can upload in several goes: put in what you have, upload, and press it again when you
+   have more; papers that already have a full text are skipped, and files whose name is not a
+   paper's number are listed.
 5. For papers you cannot get, press **Mark full texts unavailable**, tick them, and give the reason
    (PRISMA reports it).
 6. Press **Parse full texts**: the PDFs become text the AI can read.

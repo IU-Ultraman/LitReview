@@ -68,10 +68,9 @@ again. `[llm] strategy = "dual"` (one value) sets all three tasks at once.
 | 5 | Abstract screening | `screen run abstract`, `screen export abstract` | each record screened by one of them, blind; disagreements to the adjudicator | records screened and excluded |
 | 6 | Full-text retrieval | `fulltext retrieve`, `list`, `upload-folder`, `unavailable`, `parse` | find the missing full texts | reports not retrieved, by reason |
 | 7 | Full-text calibration, validation, screening | as 3–5 with `fulltext` | cite the criterion of each exclusion | full-text exclusions, by reason |
-| 8 | Data extraction | `form confirm`, `extract ...` | pilot on 3 studies; check every AI record | data collection |
-| 9 | Risk of bias (systematic) | `appraise export`, `appraise adjudicate` | appraise every study on every domain, blind | risk of bias (11) |
-| 10 | Meta-analysis, certainty (systematic) | `effects ...`, `certainty ...` | chart the effect data; rate GRADE | synthesis, certainty (12-15) |
-| 11 | Writing up | `report`, `export` | check the Methods and Results text | flow diagram, Methods, Results |
+| 8 | Data charting | `form confirm`, `extract ...` | pilot on 3 sources; check every AI record | data charting process |
+| 9 | Critical appraisal (optional) | `appraise export`, `appraise adjudicate` | appraise every source on every domain, blind | critical appraisal (12) |
+| 10 | Writing up | `report`, `export` | check the Methods and Results text | flow diagram, Methods, Results |
 
 Everything below can also be done in the window, `litreview gui` (a page in the browser; step by
 step with screenshots in [GUIDE.md](GUIDE.md)): the
@@ -94,18 +93,9 @@ litreview init my-review --type scoping     # in reviews/my-review of the LitRev
 cd reviews/my-review                        # or: litreview --project my-review <command>
 ```
 
-**Choose the type of review first** (`--type`; asked in the terminal if left out; the GUI's New
-project window asks too):
-
-| | Scoping `scoping` | Systematic `systematic` |
-| --- | --- | --- |
-| For | mapping the evidence on a broad question (JBI) | answering a focused question |
-| Reported with | PRISMA-ScR | PRISMA 2020 |
-| Protocol template | PCC and the PRISMA-ScR sections | PICO, risk of bias, meta-analysis, GRADE |
-| Stages | up to data charting; critical appraisal optional | adds risk of bias, effect data and meta-analysis, GRADE |
-
-`status` and the window list only the stages of that type of review, named as in it (data
-charting in a scoping review, data extraction in a systematic one).
+The review is a scoping review (`--type scoping`), following the JBI Manual and reported with
+PRISMA-ScR: the protocol template follows PCC and the PRISMA-ScR sections, and the stages run up
+to data charting, with critical appraisal optional.
 
 Edit these files:
 
@@ -175,7 +165,7 @@ litreview search add wos.ris    --round 1 --source "Web of Science" --date 2027-
 A CSV needs a header row with `title` and any of `authors` (separated by `;`), `year`, `journal`,
 `doi`, `pmid`, `abstract`, `id`: any source can be put into that table.
 
-**Other methods** (PRISMA 2020: citation searching, websites, organisations, experts): import the
+**Other methods** (citation searching, websites, organisations, experts): import the
 records with `--other`, and say in `--query` how they were found. The flow diagram counts them
 apart from the databases:
 
@@ -308,64 +298,35 @@ An AI value whose quote is not found in the paper's text is kept for the checker
 
 The final values are `data/extraction/table.csv`: one row per study, one column per field.
 
-### 3.7 Risk of bias (systematic reviews)
+### 3.7 Critical appraisal (optional)
 
-Systematic reviews only (`type = "systematic"`); name the tool in `[stages.appraisal] tool = "RoB 2"`
-for the Methods text. Scoping reviews do not appraise (PRISMA-ScR item 12 lists it as optional; a
-team that does can set `[stages.appraisal] enabled = true` in review.toml).
+PRISMA-ScR item 12 lists critical appraisal as optional. A team that appraises sets
+`[stages.appraisal] enabled = true` in review.toml and names the tool in
+`[stages.appraisal] tool = "..."` for the Methods text.
 
 ```bash
-litreview appraise export        # the first time, writes a RoB 2 template to protocol/appraisal_tool.md
+litreview appraise export        # the first time, writes a template to protocol/appraisal_tool.md
 ```
 
-Edit `protocol/appraisal_tool.md` to the protocol's tool (RoB 2, ROBINS-I, a JBI checklist, ...),
-one domain per row, the judgements from best to worst:
+Edit `protocol/appraisal_tool.md` to the protocol's tool (e.g. a JBI checklist), one domain per
+row, the judgements from best to worst:
 
 ```markdown
 | Domain | Question | Judgements |
 | --- | --- | --- |
-| D1 Randomisation | Bias arising from the randomisation process? | low \| some concerns \| high |
+| D1 Sampling | Was the sample appropriate to the question? | yes \| unclear \| no |
 ```
 
 ```bash
-litreview appraise export        # one sheet per reviewer: every study x domain, blind
+litreview appraise export        # one sheet per reviewer: every source x domain, blind
 litreview import
 litreview appraise adjudicate    # disagreements to the adjudicator, then import
 ```
 
-A study's overall judgement is its worst domain. Results: `reports/appraisal.html`,
+A source's overall judgement is its worst domain. Results: `reports/appraisal.html`,
 `results/11-appraisal/`.
 
-### 3.8 Meta-analysis and certainty of evidence (systematic reviews)
-
-List the outcomes in `protocol/outcomes.md` (the first `litreview effects export` writes a
-template):
-
-```markdown
-| Outcome | Measure | Design | Description |
-| --- | --- | --- | --- |
-| mortality | RR | rct | All-cause mortality at 30 days |
-```
-
-Measures: OR, RR, RD (events and totals per group), MD, SMD (mean, SD, n per group), HR or
-ratio (estimate and 95% CI), difference (estimate and 95% CI). Design (rct or observational)
-is where GRADE starts.
-
-```bash
-litreview effects export         # each reviewer charts every outcome's numbers from every study (NR if not reported)
-litreview import
-litreview effects adjudicate     # numbers the two charted differently
-litreview certainty export       # GRADE per outcome: risk of bias, inconsistency, indirectness, imprecision,
-                                 # publication bias (and the upgrades for observational evidence)
-litreview import
-litreview certainty adjudicate
-litreview report                 # reports/meta-analysis.html: forest plots, summary of findings
-```
-
-Pooling is inverse-variance random effects (DerSimonian-Laird), with the fixed-effect result,
-Q, tau² and I²; Egger's test from 10 studies. Results: `results/12-meta-analysis/`.
-
-### 3.9 Writing up
+### 3.8 Writing up
 
 ```bash
 litreview report
@@ -393,12 +354,12 @@ A value still waiting for a person is counted as "awaiting", never as not report
 **Figures:** `litreview export` also writes `results/figures/`, each figure as PDF (vector), PNG
 (300 dpi) and SVG: the PRISMA flow diagram, sources by year, one chart per charted field
 (`[synthesis] figures = [...]` picks the fields; default: those summarized), and, when the
-review has them, the appraisal traffic-light and summary plots and each outcome's forest plot
-(and funnel plot from 10 studies). `reports/synthesis.html` shows the charts too.
+review has them, the appraisal traffic-light and summary plots. `reports/synthesis.html` shows
+the charts too.
 
 Open `reports/status.html`; its navigation leads to every report:
 
-- `prisma.html`: the PRISMA 2020 / PRISMA-ScR flow diagram; marked "Not final" while records
+- `prisma.html`: the PRISMA-ScR flow diagram; marked "Not final" while records
   still wait.
 - **"For the Methods section"** at the end of each stage report: a Methods paragraph generated
   from the data (κ, rounds, validation results, who decided what). Check it before use.
@@ -436,7 +397,6 @@ import again.
 
 ## 6. Not covered
 
-- Network meta-analysis, subgroup analysis and meta-regression.
 - Searching through an API beyond PubMed, Europe PMC and arXiv (other databases: search on the
   website, export, import).
 - A cap on LLM spending.

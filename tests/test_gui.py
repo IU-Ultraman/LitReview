@@ -117,6 +117,7 @@ def test_the_page_runs_commands_and_shows_the_stages(client, tmp_path):
     code, page = c.call("/", token=False)
     assert code == 200 and c.token.encode() in page  # the page carries its token
     _, st = c.call("/api/state")
+    assert list(st["types"]) == ["scoping"]  # the window offers scoping reviews only
     p = st["project"]
     assert [s["name"] for s in p["stages"]] == ["protocol", "identification", "abstract", "retrieval", "fulltext",
                                                  "extraction"]  # scoping
