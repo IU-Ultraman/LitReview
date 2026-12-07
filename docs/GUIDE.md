@@ -121,7 +121,13 @@ then people decide with it, and an adjudicator settles every disagreement.
 4. If they disagree, press **Send disagreements to the adjudicator**, send that sheet, and import it
    when it comes back.
 5. A round passes at κ ≥ 0.80 and agreement ≥ 75%, after at least two rounds; until then the
-   window offers a new round.
+   window offers a new round. Two exceptions: a round in which both reviewers gave every paper the
+   same label has no κ (100% agreement) and passes the κ threshold; and a last round smaller than the
+   round size (the records ran out) is judged together with the earlier rounds.
+6. In a review with fewer records than the rounds need (e.g. 20 records, rounds of 25), the rounds
+   use up every record. Each record then has two independent decisions, with disagreements
+   adjudicated: the stage is done on them, with no AI run, and **New calibration round** is grey
+   ("no papers left to draw").
 
 | Column | What the reviewer writes |
 | --- | --- |
@@ -203,7 +209,8 @@ charts every included source and a person checks every value.
 3. Press **New pilot round** (3 papers). Both reviewers fill the value of every field; import.
 4. Press **AI charts the pilot sources**. The pilot passes when the AI agrees with the reviewers on
    at least 80% of all the pilot's values (the window lists the fields below 80%); after three
-   failed rounds it asks you to make the form clearer and confirm it again.
+   failed rounds **New pilot round** is grey and the window asks you to make the form clearer and
+   confirm it again (the new form version starts the pilot again).
 
 ![The charting form open in the editor](images/form-editor.jpg)
 *The form is a table of fields, edited in the page.*

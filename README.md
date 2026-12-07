@@ -161,7 +161,10 @@ litreview import sheets/inbox/abstract-adjudication-01.csv
 
 A round passes at κ ≥ 0.80 and agreement ≥ 75%. Repeat `calibrate new abstract` until the
 latest round passes and there are at least two rounds. If a round fails, discuss the
-disagreements; if the criteria need changing, `protocol amend`, then draw a new round.
+disagreements; if the criteria need changing, `protocol amend`, then draw a new round. A last
+round smaller than `round_size` (the records ran out) is judged pooled with the earlier rounds.
+When the rounds have drawn every record (a review smaller than the rounds), the stage is final on
+the reviewers' decisions and needs no AI run.
 
 **b. Validation** (optional by default: the AI against the two reviewers' consensus;
 `[stages.abstract.validation] required = true` makes the full run wait for it):

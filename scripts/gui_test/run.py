@@ -4,7 +4,11 @@ operator would: every step is a click in the page (Playwright), the AI steps cal
 step go to --shots; the end prints `litreview status`.
 
     uv run --with playwright python scripts/gui_test/run.py <kit> \\
-        [--name agentic-demo] [--port 8790] [--shots <folder>] [--chromium <path>]
+        [--name agentic-demo] [--port 8790] [--shots <folder>] [--chromium <path>] [--replay <folder>]
+
+With --replay the AI steps give recorded outputs instead of calling a model (lit_review.impl.replay:
+classification.jsonl and extraction.jsonl in the folder), and the screening prompts come from the
+kit (prompts/abstract.md, prompts/fulltext.md), written in the page as a team would: no API call.
 
 <kit> is the folder kit.py makes from the 2026 review (exports, PDFs, protocol, form and what the
 2026 people decided); kit.py is not in the repository. The project is created as <name> in the
@@ -19,6 +23,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -39,6 +44,8 @@ NOT_RETRIEVED = {  # 2026 status -> (reason, note)
     "not retrieved: PDF is a login page, re-download": ("cannot-download", "PDF is a login page"),
     "not eligible: abstract only": ("other", "abstract only (no full text exists)"),
 }
+REPLAY = {"lit_review.impl.classifiers:classifier": "lit_review.impl.replay:classifier",  # recorded AI outputs
+          "lit_review.impl.extractors:extractor": "lit_review.impl.replay:extractor"}       # (LITREVIEW_REPLAY)
 QUERY_STARTS = {  # the search string of each database in the 2026 protocol starts so
     "PubMed": '( "AI agent"[tiab]', "Embase": "('ai agent*'", "IEEE Xplore": '("Abstract":"AI agent*"',
     "ACM DL": "[[Abstract:", "arXiv": "Query: order", "Web of Science": "((AB=",
@@ -61,8 +68,11 @@ def until_done(u: UI, stage: str, project: Path, kit: Path, labels: tuple[str, .
         label = next((x for x in labels if u.enabled(x)), None)
         if label is None:
             return
-        log(label, "->", u.act(label).splitlines()[1:2])
+        out = u.act(label)
         u.close_modals()
+        log(label, "->", out.replace("\n", " ")[:200])
+        if not out.startswith("Done"):  # refused: the window says why
+            return
         log(people(project, kit))
         log("import:", u.import_inbox(stage, shot=first_shot if i == 0 and first_shot else None).replace("\n", " ")[:200])
 
@@ -74,10 +84,13 @@ def calibrate(u: UI, stage: str, project: Path, kit: Path, shot: str = "") -> No
         if not u.enabled("New calibration round"):
             return
         log(u.message())
-        u.act("New calibration round")
+        out = u.act("New calibration round")
         if n == 1 and shot:
             u.shot(shot)
         u.close_modals()
+        if not out.startswith("Done"):  # refused: the window says why
+            log("calibration round refused:", out.replace("\n", " ")[:200])
+            return
         log(people(project, kit))
         log("import:", u.import_inbox(stage).replace("\n", " ")[:200])
 
@@ -109,13 +122,25 @@ def run(a) -> None:
     u.shot("02-settings")
     u.modal_button("Save")
     u.page.wait_for_timeout(1000)
+    if a.replay:  # the recorded AI outputs answer for the models
+        u.stage("Protocol")
+        toml = (project / "review.toml").read_text()
+        for built_in, replay in REPLAY.items():
+            assert built_in in toml, built_in
+            toml = toml.replace(built_in, replay)
+        u.edit_file("Edit review.toml", toml)
     u.stage("Protocol")
     u.edit_file("Edit the protocol (protocol.md)", (kit / "protocol.md").read_text(), shot="03-protocol")
     u.stage("Protocol")
-    log("prompts:", u.act("AI writes the screening prompts").replace("\n", " ")[:200])
-    u.close_modals()
-    u.stage("Protocol")
-    u.edit_file("Edit the title and abstract prompt", shot="04-prompt")
+    if a.replay:  # the prompts written by the team (no model drafts them)
+        u.edit_file("Edit the title and abstract prompt", (kit / "prompts/abstract.md").read_text(), shot="04-prompt")
+        u.stage("Protocol")
+        u.edit_file("Edit the full-text prompt", (kit / "prompts/fulltext.md").read_text())
+    else:
+        log("prompts:", u.act("AI writes the screening prompts").replace("\n", " ")[:200])
+        u.close_modals()
+        u.stage("Protocol")
+        u.edit_file("Edit the title and abstract prompt", shot="04-prompt")
     log("lock:", u.act("Lock the protocol").replace("\n", " ")[:200])
     u.close_modals()
 
@@ -142,8 +167,11 @@ def run(a) -> None:
     # 3. title and abstract screening
     calibrate(u, "Title and abstract", project, kit, shot="06-calibration-sent")
     u.stage("Title and abstract")
-    log("AI:", u.act("AI screens every record").replace("\n", " ")[:200])
-    u.close_modals()
+    if u.enabled("AI screens every record"):  # not when every record was in calibration
+        log("AI:", u.act("AI screens every record").replace("\n", " ")[:200])
+        u.close_modals()
+    else:
+        log("no AI run:", u.message())
     until_done(u, "Title and abstract", project, kit, ("Send screening sheets", "Send disagreements"))
     u.stage("Title and abstract")
     log(u.message())
@@ -181,8 +209,11 @@ def run(a) -> None:
     # 5. full-text screening
     calibrate(u, "Full-text screening", project, kit)
     u.stage("Full-text screening")
-    log("AI:", u.act("AI screens every record").replace("\n", " ")[:200])
-    u.close_modals()
+    if u.enabled("AI screens every record"):  # not when every record was in calibration
+        log("AI:", u.act("AI screens every record").replace("\n", " ")[:200])
+        u.close_modals()
+    else:
+        log("no AI run:", u.message())
     until_done(u, "Full-text screening", project, kit, ("Send screening sheets", "Send disagreements"))
     u.stage("Full-text screening")
     log(u.message())
@@ -196,8 +227,11 @@ def run(a) -> None:
     for _ in range(4):
         u.stage("Data charting")
         if u.enabled("New pilot round"):
-            u.act("New pilot round")
+            out = u.act("New pilot round")
             u.close_modals()
+            if not out.startswith("Done"):  # refused (e.g. the last pilot round failed): on to the AI run
+                log("pilot round refused:", out.replace("\n", " ")[:200])
+                break
             log(people(project, kit))
             log("import:", u.import_inbox("Data charting").replace("\n", " ")[:200])
             u.stage("Data charting")
@@ -216,7 +250,7 @@ def run(a) -> None:
     else:  # the pilot did not pass: forced on the command line, listed as a deviation
         u.shot("09-pilot-failed")
         r = subprocess.run(["uv", "run", "litreview", "--project", str(project), "extract", "run", "--force"],
-                           check=False, capture_output=True, text=True)
+                           check=False, capture_output=True, text=True, env=a.env)
         log("forced AI run:", (r.stdout + r.stderr).strip()[-300:])
     until_done(u, "Data charting", project, kit, ("Send checking sheets", "Send disagreements"))
     u.stage("Data charting")
@@ -249,8 +283,10 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8790)
     ap.add_argument("--shots", type=Path, default=Path("gui-test-shots"))
     ap.add_argument("--chromium", help="a Chromium to use instead of Playwright's own")
+    ap.add_argument("--replay", type=Path, help="recorded AI outputs to give back instead of calling a model")
     a = ap.parse_args()
-    server = subprocess.Popen(["uv", "run", "litreview", "gui", "--port", str(a.port), "--no-browser"])
+    a.env = os.environ | ({"LITREVIEW_REPLAY": str(a.replay.resolve())} if a.replay else {})
+    server = subprocess.Popen(["uv", "run", "litreview", "gui", "--port", str(a.port), "--no-browser"], env=a.env)
     try:
         for _ in range(60):
             try:

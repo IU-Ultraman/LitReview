@@ -159,7 +159,11 @@ label. The round passes when κ ≥ `kappa_threshold` **and** agreement ≥ `agr
 and the gate opens when the latest round passes and there are at least `min_rounds` rounds.
 When both reviewers give every paper of a round the same label, κ is undefined (0/0: chance
 agreement is also 100%); the round counts as passing the κ threshold, and reports show
-"κ undefined (100% agreement)", never 1.0.
+"κ undefined (100% agreement)", never 1.0. A last round smaller than `round_size` (the records
+ran out) is too small to judge alone: the gate judges it pooled with the earlier rounds. When the
+rounds have drawn every record of the stage, every record has two independent decisions with
+disagreements adjudicated; the stage is final on them (`basis` human or adjudicated) and needs no
+AI run, and the screening report's Methods text says so.
 If the round fails, the team discusses the disagreements, amends the criteria if needed, and
 starts a new round. Calibration papers keep their consensus labels as final decisions.
 Calibration is required: the full run refuses without a passed gate.

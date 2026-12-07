@@ -210,7 +210,10 @@ litreview import                                    # the adjudicator's sheet, o
 
 `status` shows the round's κ and agreement. The latest round must reach κ ≥ 0.80 and 75%
 agreement, after at least two rounds. If it fails: discuss the disagreements, `protocol amend` if
-the criteria need it, then `calibrate new abstract` again.
+the criteria need it, then `calibrate new abstract` again. A round where both reviewers gave every
+paper the same label has no κ and passes the κ threshold; a last round smaller than the round size
+(the records ran out) is judged pooled with the earlier rounds. When the rounds have drawn every
+record, the stage is final on the reviewers' decisions, with no AI run.
 
 **b. Validation, optional** (the AI against the reviewers' consensus, before the full run). By
 default it is optional (`[stages.abstract.validation] required = false`): the full run does not

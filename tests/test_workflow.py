@@ -760,3 +760,78 @@ def test_a_search_is_withdrawn_only_before_screening(root, tmp_path):
     ok(root, "calibrate", "new", "abstract")
     first = prep.searches(data)[0].run.provenance.run_id
     assert cli(root, "search", "withdraw", first) == 1  # screening has begun
+
+
+# --- small reviews and short calibration rounds -----------------------------------------
+
+
+def small_review(tmp_path: Path, n: int) -> Path:
+    root = tmp_path / f"small-{n}"
+    main(["init", str(root), "--type", "scoping"])
+    (root / "review.toml").write_text(SETTINGS.replace("required = true", "required = false"))
+    write_prompts(root)
+    (tmp_path / f"r{n}.jsonl").write_text("".join(p.model_dump_json() + "\n" for p in corpus(n)))
+    ok(root, "protocol", "lock")
+    ok(root, "search", "add", str(tmp_path / f"r{n}.jsonl"), "--round", "1", "--source", "pubmed", "--query", "q",
+       "--date", "2026-05-01")
+    ok(root, "dedup")
+    return root
+
+
+def calibration_round(root: Path, flip: int = 0) -> None:
+    """A round: Ann answers gold, Ben gives the other label on the first `flip` papers; the
+    adjudicator (gold) settles them."""
+    before = outbox(root)
+    ok(root, "calibrate", "new", "abstract")
+    ann, ben = new_sheets(root, before)
+    ids = [r["paper_id"] for r in csv.DictReader(ann.open())]
+    ok(root, "import", str(answer(root, ann)), str(answer(root, ben, reviewer_flip=set(ids[:flip]))))
+    if flip:
+        before = outbox(root)
+        ok(root, "adjudicate", "abstract")
+        import_all(root, new_sheets(root, before))
+
+
+def test_a_review_smaller_than_the_calibration_rounds_ends_on_the_peoples_decisions(tmp_path):
+    from lit_review.gui import availability
+    from lit_review.stages import retrieval
+    root = small_review(tmp_path, 6)  # rounds of 8: the first round takes every record
+    calibration_round(root, flip=1)
+    p, st = Project.open(root), stage_state(root, "abstract")
+    off = availability.disabled(p, "abstract", st)
+    assert "no papers left" in off["calibrate-abstract"]  # greyed with the reason, not a failing button
+    assert cli(root, "calibrate", "new", "abstract") == 1
+    assert st.status == "done" and "screened by both reviewers" in st.message  # no AI run: none is left to screen
+    from lit_review.stages.screening import ScreeningStage
+    fs = ScreeningStage("abstract").finals(p)
+    assert len(fs) == 6 and {f.basis for f in fs} <= {"human", "adjudicated"}
+    assert retrieval.sought(p) == {f.paper_id for f in fs if f.labels == ["include"]}  # the next stage sees them
+    ok(root, "report")
+    assert "no records were left for AI screening" in (root / "reports" / "abstract-screening.html").read_text()
+
+
+def test_a_short_last_calibration_round_is_judged_with_the_earlier_rounds(tmp_path):
+    from lit_review.stages.screening import ScreeningStage
+    root = small_review(tmp_path, 10)  # rounds of 8: the second round has 2 papers
+    calibration_round(root, flip=3)
+    calibration_round(root)  # both reviewers agree on 2 papers: κ undefined, 100% agreement
+    cal = ScreeningStage("abstract").calibration(Project.open(root))
+    assert [r.n for r in cal.rounds] == [8, 2] and not cal.rounds[1].failed  # alone it would pass
+    assert cal.judged_pooled and not cal.passed  # pooled with round 1 it does not
+    assert any("fewer than 8" in r for r in cal.reasons)
+
+
+def test_no_new_pilot_round_after_the_last_one_failed(monkeypatch):
+    from types import SimpleNamespace
+
+    from lit_review.gui import availability
+    from lit_review.stages import extraction
+    failed = SimpleNamespace(complete=True, missing_ai=[])
+    for name, value in {"form": SimpleNamespace(fields=[]), "form_changed": False, "pilots": [1, 2, 3],
+                        "evaluate_pilot": failed, "gate_problems": ["pilot round 3 did not pass"], "ai_records": {},
+                        "population": []}.items():
+        monkeypatch.setattr(extraction, name, lambda *a, v=value: v)
+    project = SimpleNamespace(config=SimpleNamespace(stages=SimpleNamespace(extraction=SimpleNamespace(
+        pilot=SimpleNamespace(max_rounds=3)))))
+    reason = availability._extraction(project, "extraction")["pilot-new"]()
+    assert reason and "3 pilot rounds failed" in reason  # greyed, as `extract pilot new` refuses it

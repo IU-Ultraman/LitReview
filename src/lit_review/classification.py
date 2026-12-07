@@ -149,10 +149,16 @@ def decisions(data: Path, task_id: str) -> list[Classification]:
     return list(latest(current, lambda d: d.paper_id).values())
 
 
+PEOPLE = "people"  # source_decision_id prefix of a final decision made by people alone (no AI decision)
+
+
 def finals(data: Path, task_id: str) -> list[FinalClassification]:
-    """Final decisions made from the current decisions (stale ones no longer count)."""
+    """Final decisions made from the current decisions, or by people alone under the current
+    task version (stale ones no longer count)."""
     current = {d.decision_id for d in decisions(data, task_id)}
-    return [f for f in load(data / final_file(task_id), FinalClassification) if f.source_decision_id in current]
+    people = f"{PEOPLE}:{load_task(data, task_id).hash()}:"
+    return [f for f in load(data / final_file(task_id), FinalClassification)
+            if f.source_decision_id in current or f.source_decision_id.startswith(people)]
 
 
 def with_label(data: Path, task_id: str, label: str) -> set[str]:

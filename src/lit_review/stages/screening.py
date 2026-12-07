@@ -17,14 +17,14 @@ from typing import Literal
 
 from litkit.classification import Classifier
 from litkit.review import finalize_classification
-from litkit.schemas import Classification, FinalClassification, HumanJudgment, Paper
+from litkit.schemas import Classification, FinalClassification, HumanJudgment, Paper, Provenance
 from pydantic import BaseModel, Field
 
 from lit_review import classification as cl
 from lit_review import preparation as prep
 from lit_review import review
 from lit_review.core import gates, policy, sampling, sheets
-from lit_review.core.agreement import kappa_text, passes
+from lit_review.core.agreement import kappa_text
 from lit_review.core.config import Deviation
 from lit_review.core.config import ScreeningStage as Settings
 from lit_review.core.project import Project, audit
@@ -71,6 +71,23 @@ def _describe(d: Classification) -> str:
 
 def _fmt(a) -> str:
     return f"{kappa_text(a)}, agreement {a.agreement:.0%}, n {a.n}"
+
+
+def _people_decision(paper: str, task, humans: list[HumanJudgment], adj: HumanJudgment | None,
+                     run_id: str) -> Classification | None:
+    """The people's decision on a paper no AI screened (every record was in calibration), in the
+    form LitKit finalizes: the adjudicated label, or the label the reviewers agree on."""
+    if adj is not None:
+        label = gates.label(adj)
+    elif len({gates.label(h) for h in humans}) == 1:
+        label = gates.label(humans[0])
+    else:
+        return None
+    reasons = sorted({c for h in ([adj] if adj else humans) for c in (h.failed_criteria or [])})
+    return Classification(decision_id=f"{cl.PEOPLE}:{task.hash()}:{paper}", paper_id=paper, document_id=None,
+                          task_id=task.task_id, task_hash=task.hash(), labels=[label],
+                          failed_criteria=reasons if label == "exclude" else [],
+                          provenance=Provenance(producer="people (calibration)", run_id=run_id))
 
 
 class ScreeningStage:
@@ -473,7 +490,19 @@ class ScreeningStage:
                     continue
             if f := finalize_classification(d, humans, adj, task, 0.0, run_id):
                 out.append(f)
+        if self.all_drawn(project):  # no AI run is needed: the papers without one rest on people alone
+            decided = {f.paper_id for f in out}
+            for p in sorted(pop - decided):
+                d = _people_decision(p, task, *by_sample[p], run_id) if p in by_sample else None
+                if d is not None and (f := finalize_classification(d, *by_sample[p], task, 0.0, run_id)):
+                    out.append(f)
         return out
+
+    def all_drawn(self, project: Project) -> bool:
+        """Every record of the stage has been drawn into a sample (a review smaller than the
+        calibration rounds): its two reviewers' decisions, adjudicated, are final; no AI run."""
+        pop = set(self.population(project))
+        return bool(pop) and not pop - self._sample_papers(project)
 
     def write_finals(self, project: Project) -> list[FinalClassification]:
         fs = self.finals(project)
@@ -534,9 +563,12 @@ class ScreeningStage:
                 st.actions.append(Action(f"litreview calibrate withdraw {self.name}",
                                          "or withdraw the round, if it was drawn by mistake"))
                 return st
-            c = self.settings(project).calibration
-            failed = bool(last.failed) if c.gate_on == "latest" else any(
-                passes(a, c.kappa_threshold, c.agreement_threshold) for a in cal.pooled.values())
+            pop = self.population(project)
+            if self.all_drawn(project) and len({f.paper_id for f in self.finals(project)}) == len(pop):
+                details.append("calibration: " + "; ".join(cal.reasons))
+                return StageState("done", f"{len(pop):,} records final: every record was screened by both reviewers "
+                                  "in calibration (no records left for the AI)", details=details)
+            failed = cal.below_threshold
             status = "failed" if failed else "in-progress"
             return StageState(status, "calibration: " + "; ".join(cal.reasons),
                               [Action("discuss the disagreements; amend the protocol if the criteria change"), new]

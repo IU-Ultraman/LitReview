@@ -178,7 +178,9 @@ def calibration_page(project: Project, stage: str):
             f"{', blind to the AI' if cfg.blind else ', <b>with the AI output shown</b>'}. A round passes at "
             f"κ ≥ {cfg.kappa_threshold:.2f} and agreement ≥ {cfg.agreement_threshold:.0%}; the gate opens when "
             f"{'the latest round passes' if cfg.gate_on == 'latest' else 'all rounds pooled pass'} after at least "
-            f"{cfg.min_rounds} rounds.</p>")
+            f"{cfg.min_rounds} rounds. A last round smaller than {cfg.round_size} papers (the records ran out) is "
+            "judged together with the earlier rounds. A round in which every reviewer gave every paper the same "
+            "label has no κ (100% agreement) and passes the κ threshold.</p>")
     body += "<p>Gate: " + verdict(cal.passed).html + "".join(f"<br><span class=muted>{esc(r)}</span>" for r in cal.reasons) + "</p>"
     rows = []
     for r in cal.rounds:
@@ -207,7 +209,7 @@ def calibration_page(project: Project, stage: str):
                                                         for a in r.pairs.values()) for r in cal.rounds)
         pooled = ", ".join(f"κ {kappa(a)}" for a in cal.pooled.values())
         text = (f"Before {STAGE_NAMES[stage]} screening, {_and(reviewers)} independently screened {len(cal.rounds)} "
-                f"calibration round(s) of {cfg.round_size} randomly drawn records"
+                f"calibration round(s) of up to {cfg.round_size} randomly drawn records"
                 f"{' without seeing the AI decisions' if cfg.blind else ' with the AI decisions shown'}; agreement was "
                 f"measured with Cohen's κ (95% CI) after each round ({per}; pooled {pooled}). "
                 f"{'Disagreements were resolved by discussion or by a third reviewer. ' if not any(r.unresolved for r in cal.rounds) else ''}"
@@ -327,6 +329,13 @@ def screening_page(project: Project, stage: str):
             + (f", and disagreed with {n(corrected)} of the {n(reviewed)} firm AI decisions they judged." if reviewed else "."))
     if audits:
         text += f" A random audit of {n(len(audits))} AI-only exclusions found {n(missed)} that a person included."
+    if s.all_drawn(project) and not any(p in ds for p in pop):  # a small review: people screened every record
+        reviewers = sorted({r for x in s.samples(project, "calibration") for r in x.assignments})
+        text = (f"Every one of the {n(len(pop))} records was screened independently by {_and(reviewers)} in the "
+                f"calibration rounds, and disagreements were settled by the adjudicator; no records were left for "
+                f"AI screening. {n(final_labels.get('include', 0))} were included and "
+                f"{n(final_labels.get('exclude', 0))} excluded"
+                f"{f'; {n(len(pop) - len(fs))} await a decision' if len(pop) > len(fs) else ''}.")
     return file, title, body + methods(text)
 
 

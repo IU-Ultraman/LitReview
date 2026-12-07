@@ -87,6 +87,8 @@ class CalibrationGate(BaseModel):
     rounds: list[RoundResult]
     reasons: list[str]  # why it has not passed
     pooled: dict[str, Agreement] = {}
+    below_threshold: bool = False  # the round (or rounds) the gate judges miss κ or agreement
+    judged_pooled: bool = False  # judged on all rounds together (gate_on pooled, or a short last round)
 
 
 def calibration_gate(rounds: list[Sample], judgments: list[HumanJudgment], cfg: Calibration) -> CalibrationGate:
@@ -104,20 +106,28 @@ def calibration_gate(rounds: list[Sample], judgments: list[HumanJudgment], cfg: 
         la = {p: v for r in results for p, v in r.reviewer_labels.get(a, {}).items()}
         lb = {p: v for r in results for p, v in r.reviewer_labels.get(b, {}).items()}
         pooled[pair] = agreement(la, lb)
-    reasons = []
+    reasons, below, pooled_used = [], False, False
     if not results:
         reasons.append("no calibration round yet")
     elif not results[-1].complete:
         reasons.append(f"round {results[-1].round} is not finished")
     else:
-        if cfg.gate_on == "latest":
-            reasons += [f"round {results[-1].round}: {w}" for w in results[-1].failed]
+        # a last round smaller than round_size (the records ran out) is too small to judge alone:
+        # it is judged together with the earlier rounds
+        short = results[-1].n < cfg.round_size and len(results) > 1
+        pooled_used = cfg.gate_on == "pooled" or short
+        if not pooled_used:
+            miss = [f"round {results[-1].round}: {w}" for w in results[-1].failed]
         else:
-            reasons += [f"pooled {pair}: {w}" for pair, a in pooled.items()
-                        for w in passes(a, cfg.kappa_threshold, cfg.agreement_threshold)]
+            note = f" (round {results[-1].round} has {results[-1].n} papers, fewer than {cfg.round_size})" if short else ""
+            miss = [f"pooled {pair}: {w}{note}" for pair, a in pooled.items()
+                    for w in passes(a, cfg.kappa_threshold, cfg.agreement_threshold)]
+        below = bool(miss)
+        reasons += miss
         if len(results) < cfg.min_rounds:
             reasons.append(f"{len(results)} of at least {cfg.min_rounds} rounds")
-    return CalibrationGate(passed=not reasons, rounds=results, reasons=reasons, pooled=pooled)
+    return CalibrationGate(passed=not reasons, rounds=results, reasons=reasons, pooled=pooled,
+                           below_threshold=below, judged_pooled=pooled_used)
 
 
 class ValidationGate(BaseModel):

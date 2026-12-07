@@ -130,6 +130,8 @@ class UI:
 
     def import_inbox(self, stage: str, shot: str | None = None) -> str:
         self.stage(stage)
+        if self.page.locator("#top [data-act=import]").is_disabled():  # nothing came back
+            return "nothing to import"
         self.tool("import")
         self.wait_job()
         out = self.modal_text()

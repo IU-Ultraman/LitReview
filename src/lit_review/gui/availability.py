@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from lit_review import preparation as prep
+from lit_review.core import sampling
 from lit_review.core.project import Project
 from lit_review.gui import actions as A
 from lit_review.stages import extraction, identification, protocol, retrieval
@@ -84,13 +85,16 @@ def _screening(project: Project, stage: str) -> Rules:
     val_open = bool(val.rounds) and not all(r.complete for r in val.rounds)
     required = st.settings(project).validation.required
     ds, pop = st.decisions(project), st.population(project)
+    used = {p for x in sampling.samples(project, stage) for p in x.paper_ids}
+    none_left = "Every record has been drawn into a sample: no papers left to draw." \
+        if not set(pop) - used else None
     s = stage
     return {
         f"calibrate-{s}": lambda: ("A round is waiting for its sheets: import them, or withdraw the round." if cal_open
-                                   else "Calibration has passed." if cal.passed else None),
+                                   else "Calibration has passed." if cal.passed else none_left),
         f"calibrate-withdraw-{s}": lambda: None if cal_open else "No unfinished calibration round.",
         f"validate-new-{s}": lambda: ("Calibration has not passed yet." if not cal.passed else
-                                      "There is a validation set already." if val.rounds else None),
+                                      "There is a validation set already." if val.rounds else none_left),
         f"validate-withdraw-{s}": lambda: None if val_open else "No unfinished validation set.",
         f"validate-ai-{s}": lambda: ("Calibration has not passed yet." if not cal.passed else
                                      "No validation set yet." if not val.rounds else
@@ -131,11 +135,14 @@ def _extraction(project: Project, _: str) -> Rules:
     pop = extraction.population(project)
     missing = form_ok and any(not any((p, x.name) in ai for x in f.fields) for p in pop)
     no_form = "Confirm the form first."
+    max_rounds = project.config.stages.extraction.pilot.max_rounds
     return {
         "form-confirm": lambda: "Confirmed: edit the form to change it." if form_ok else None,
         "pilot-new": lambda: (no_form if not form_ok else
                               "A pilot round is waiting for its sheets: import them, or withdraw it." if pilot_open
-                              else "The pilot has passed." if passed else None),
+                              else "The pilot has passed." if passed else
+                              f"{max_rounds} pilot rounds failed: make the form clearer and confirm it again (a new "
+                              "version starts the pilot again)." if len(rounds) >= max_rounds else None),
         "pilot-withdraw": lambda: None if pilot_open else "No unfinished pilot round.",
         "pilot-ai": lambda: (no_form if not form_ok else "No pilot round yet." if last is None else
                              None if last.missing_ai else "The AI has done the pilot papers."),

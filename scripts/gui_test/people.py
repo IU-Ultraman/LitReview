@@ -31,16 +31,55 @@ def norm(t: str) -> str:
 
 
 def criteria(text: str) -> dict[str, str]:
-    """id -> name, from the lines 'I1. NAME. ...' of a prompt."""
-    return {m.group(1): m.group(2).lower() for m in re.finditer(r"^\s*\**((?:I|E|FT)\d+)\.\s*([^.\n]+)", text, re.MULTILINE)}
+    """id -> the criterion's line (its name and what it says), from the lines 'I1. NAME. ...' of a
+    prompt, also as list items ('- **E2. NAME.** ...')."""
+    pattern = r"^\s*(?:[-*+]\s+)?\**((?:I|E|FT)\d+)\.\s*(.+)$"
+    return {m.group(1): m.group(2).replace("*", "").strip().lower() for m in re.finditer(pattern, text, re.MULTILINE)}
+
+
+STOP = {"a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "is", "it", "its", "no", "non", "not", "of",
+        "on", "only", "or", "the", "this", "to", "with", "without",
+        # words every criterion of a screening prompt uses
+        "abstract", "article", "claim", "claimed", "criterion", "full", "methods", "must", "paper", "papers",
+        "report", "reported", "reports", "shows", "study", "studies", "text", "verified", "verify"}
+
+
+def words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z]+", text) if w not in STOP and len(w) > 2}
+
+
+# what a criterion is about: how it is recognised in a criterion's text, and in our criteria's names
+CONCEPTS = [("classical", ["classical", " rl "], ["classical", "rl agent"]),
+            ("agentic", ["agentic", "decision-making"], ["agentic", "agent"]),
+            ("healthcare", ["healthcare", "clinical", "domain"], ["healthcare", "health", "clinical", "biomedical"]),
+            ("evaluation", ["evaluation", "results", "protocol"], ["evaluation"]),
+            ("editorial", ["editorial", "commentary", "non-research"], ["editorial", "commentary"]),
+            ("date", ["2023", "date"], ["2023", "date"]),
+            ("secondary", ["secondary", "systematic review"], ["secondary", "review"])]
 
 
 def closest(code_2026: str, old: dict[str, str], ours: dict[str, str]) -> str:
-    """Our exclusion criterion whose name shares most words with the 2026 one (an inclusion
-    criterion not met counts against our exclusion criteria too)."""
+    """Our exclusion criterion for the reason the 2026 review gave: the first one (full-text checks
+    first for an inclusion criterion or a full-text check the paper failed) whose name is about the
+    same thing; when none is, the one sharing most words."""
+    code = code_2026.split(";")[0].strip()
+    text = f" {old.get(code, '')} "
     excl = {k: v for k, v in ours.items() if not k.startswith("I")}
-    want = set(re.findall(r"[a-z]+", old.get(code_2026.split(";")[0].strip(), "")))
-    return max(excl, key=lambda k: (len(want & set(re.findall(r"[a-z]+", excl[k]))), -list(excl).index(k)))
+    names = {k: v.split(".")[0] for k, v in excl.items()}
+    ft_first = code.startswith(("I", "FT"))
+    order = sorted(excl, key=lambda k: (k.startswith("FT") != ft_first, list(excl).index(k)))
+    for _, found_by, named_by in CONCEPTS:
+        if any(w in text for w in found_by):
+            for k in order:
+                if any(w in f" {names[k]} " for w in named_by):
+                    return k
+            break
+    want = words(text)
+
+    def score(k: str) -> float:  # shared words, relative to the criteria's lengths
+        w = words(excl[k])
+        return len(want & w) / ((len(want) * len(w)) ** 0.5 or 1)
+    return max(order, key=lambda k: (score(k), -order.index(k)))
 
 
 def flip(paper_id: str) -> bool:
