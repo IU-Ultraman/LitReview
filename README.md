@@ -1,26 +1,33 @@
 # LitReview
 
-A command line for running a scoping or systematic review the way PRISMA 2020, PRISMA-ScR and
-the JBI Manual ask: a locked protocol, searches in rounds, calibration of two human reviewers,
+A command line and a browser window for running a scoping or systematic review the way
+PRISMA 2020, PRISMA-ScR and the JBI Manual ask: a locked protocol, searches in rounds, calibration of two human reviewers,
 validation of the AI against them, screening with a human policy, adjudication, and the
 counts and deviations to report. Built on [LitKit](https://github.com/IU-Ultraman/LitKit).
 
 **Authors:** Zhaohui Wang (zw91@iu.edu), Yu Huang (yh60@iu.edu)
 
-**How to run a review with it, step by step: [docs/GUIDE.md](docs/GUIDE.md).**
+**What it covers.** The protocol with AI-drafted screening prompts; search rounds (RIS, PubMed
+MEDLINE, BibTeX and CSV import; PubMed, Europe PMC and arXiv through their APIs) and
+deduplication; abstract and full-text screening (calibration, optional validation, the three
+human policies, adjudication); full-text retrieval (Europe PMC open access, PDFs saved by paper
+number) and parsing (PDF, JATS XML, HTML); data extraction (form, pilot, AI run, checking of
+every record); critical appraisal; the results tables, and for systematic reviews effect data,
+meta-analysis and GRADE; HTML reports with the PRISMA flow diagram; and the browser window. A
+whole scoping review can be run end to end through the window as a test (`scripts/gui_test/`).
 
-中文版：[README.zh.md](README.zh.md). Design and the reasons behind each rule:
-[docs/WORKFLOW.md](docs/WORKFLOW.md). Python functions: [docs/API.md](docs/API.md).
+## Documentation
 
-**State (2026-11-21).** Built: protocol, search rounds (RIS, PubMed MEDLINE and BibTeX import,
-deduplication), abstract and full-text screening (calibration, validation, the three human
-policies, adjudication), full-text retrieval (Europe PMC open access, manual upload) and parsing
-(PDF, JATS XML, HTML), data extraction (form, pilot, AI run, checking of every record), the
-`status` / `next` commands, HTML reports with the PRISMA flow diagram, and the import of the 2026
-Agentic AI review. The LLM classifier and extractor (two models and a judge, through OpenRouter)
-are tested with scripted replies only; they have not been run against a real model yet. Also
-done: the results tables (characteristics, summaries), critical appraisal, and for systematic
-reviews effect data, meta-analysis and GRADE. Not yet: database searches through APIs.
+| Document | For whom | What it covers |
+| --- | --- | --- |
+| [docs/GUIDE.md](docs/GUIDE.md) | the operator, in the browser window | a whole scoping review step by step, with screenshots: settings, protocol and prompts, searches, screening, full texts, charting, reports |
+| [docs/CLI_GUIDE.md](docs/CLI_GUIDE.md) | the operator, on the command line, and the team | the same review with the `litreview` commands, who does what (operator, reviewers, adjudicator), and common situations |
+| [docs/WORKFLOW.md](docs/WORKFLOW.md) | anyone checking the method | the stages, gates and rules (R1–R15) and the reason for each, from PRISMA 2020, PRISMA-ScR and the JBI Manual |
+| [docs/DESIGN.md](docs/DESIGN.md) | developers | how the steps use LitKit: entry points, implementations, data, human review |
+| [docs/API.md](docs/API.md) | developers | the Python functions behind the commands, the packages, the built-in implementations, the tests |
+
+This README covers installing, every command in order, the sheets, the settings and the project
+folder.
 
 ## Install
 
@@ -50,11 +57,15 @@ the default folder.
 Instead of typing commands, the operator can use the window, a page in the browser served from
 this computer only (127.0.0.1): every stage on the left with its
 state, the selected stage on the right with its next step highlighted and every action as a
-button; each button asks for what it needs (files, search strategy, round, ...) and runs the same
-`litreview` command, its output in the log at the bottom. The toolbar imports returned sheets,
-opens the sheets to send, makes the reports and exports the results.
+button, grouped by task; a button that cannot be used yet is grey and says why. Each button asks
+for what it needs (search strategy, round, ...) and runs the same `litreview` command, its output
+in the log at the bottom. Files come from fixed folders of the project (`searches/`,
+`fulltexts/`, `sheets/inbox/`), so nothing is picked in a dialog; the protocol, the prompts, the
+form and `review.toml` are edited in the page. The toolbar imports returned sheets, opens the
+sheets to send, makes the reports and exports the results; Settings holds the review settings
+and the AI key.
 
-Step by step, with screenshots of a whole review: [docs/manual/README.md](docs/manual/README.md).
+Step by step, with screenshots of a whole review: [docs/GUIDE.md](docs/GUIDE.md).
 
 ```bash
 uv run litreview gui                      # opens the last project, or: --project <name or folder>
@@ -95,24 +106,12 @@ litreview init my-review --type scoping  # or --type systematic (asked if left o
 cd my-review
 ```
 
-Then edit three files:
+Then edit two files:
 
 - **review.toml**: the names in `reviewers` (at least two) and `adjudicator` (the third person
-  who settles disagreements), `registration` if the protocol is registered, and
-  `[implementations]`. Any other setting you change from the defaults is listed as a deviation.
+  who settles disagreements), and `registration` if the protocol is registered. Any other
+  setting you change from the defaults is listed as a deviation.
 - **protocol/protocol.md**: the protocol (question, PCC or PICO, sources, planned methods).
-- **protocol/criteria.md**: the eligibility criteria, in this form:
-
-  ```markdown
-  ## Question
-  The research question, as given to the reviewers and the AI.
-  ## Inclusion
-  1. ...                      <- I1
-  ## Exclusion
-  1. ...                      <- E1
-  ## Full-text exclusion      (optional: checks that need the full text)
-  1. ...                      <- FT1
-  ```
 
 With `[protocol] prompts = "ai"` (the default) the AI drafts the two screening prompts
 (`protocol/prompts/abstract.md`, `fulltext.md`: the criteria I1.., E1.., FT1.., decision rules and
@@ -124,6 +123,10 @@ the GUI's Review settings (kept in `~/.config/litreview/keys.env`, never in the 
 litreview protocol draft-prompts         # model: [llm.models] "protocol.prompts"; earlier prompts go to protocol/prompts/previous/
 litreview protocol lock
 ```
+
+How the AI writes the prompts is in `protocol/prompts/drafting.md` (written with the default
+instructions the first time); edit it to change them. Drafting again after the lock works too;
+the new prompts count once the protocol is amended.
 
 Screening cannot start before the lock. If the criteria change later:
 `litreview protocol amend --reason "why"`. The calibration and validation of the stages it
@@ -187,15 +190,20 @@ The stage is done when `status` shows `✔ abstract`. After a new search round, 
 
 ### 3. Full texts
 
+Every paper has a number, given at deduplication (`data/numbers.json`); full texts found by hand
+are saved under it.
+
 ```bash
-litreview fulltext retrieve                                   # tries the configured retrievers
-litreview fulltext upload <paper_id> paper.pdf                # a full text found by hand (.pdf, .xml, .html)
-litreview fulltext unavailable <paper_id> --reason cannot-download   # or no-identifier, withdrawn,
-                                                              # not-in-language, other --note "..."
+litreview fulltext retrieve                     # tries the configured retrievers (open access)
+litreview fulltext list                         # fulltexts/to-find.csv: number, file name, title, DOI, link
+# save each full text in fulltexts/ as <number>.pdf (or .xml, .html), then:
+litreview fulltext upload-folder                # every file in fulltexts/, matched by number
+litreview fulltext unavailable 24 37 --reason other --note "abstract only"   # or cannot-download,
+                                                # no-identifier, withdrawn, not-in-language
 litreview fulltext parse
 ```
 
-`status` lists the papers still waiting for an upload.
+`status` lists the full texts still to find, by number.
 
 ### 4. Full-text screening
 
@@ -252,9 +260,16 @@ The form is a markdown table, one row per field:
 ```
 
 Types: `text`, `number`, `boolean`, `category: a \| b`, `list` or `list: a \| b`. The pilot passes
-when both the reviewers' agreement and the AI's agreement with their consensus reach 80%
-(`stages.extraction.pilot`); a free-text field only has to agree on reported vs not reported.
-The final values are `data/extraction/table.csv`, one row per study. Appraisal is not built yet.
+when both the reviewers' agreement and the AI's agreement with their consensus reach 80% over
+all its values (`stages.extraction.pilot`; the fields below 80% are listed); a free-text field
+only has to agree on reported vs not reported. After `max_rounds` failed rounds the form must be
+made clearer and confirmed again. The final values are `data/extraction/table.csv`, one row per
+study.
+
+Every AI value comes with a quote from the paper, and a quote may join several passages. A value
+whose quote is not found in the text is kept for the checker, marked `[quote not found in the
+text]` on the checking sheet; with `[stages.extraction.run] require_quotes = true` it counts as
+not reported instead (LitKit's evidence rule), and the checker enters it.
 
 ## Filling a sheet
 
@@ -295,6 +310,12 @@ All settings and their defaults are in [`src/lit_review/defaults.toml`](src/lit_
 | `stages.<stage>.validation.kappa_threshold` / `min_sensitivity` | 0.80 / 0.95 | AI vs human consensus |
 | `stages.<stage>.screening.human_policy` | `ai_as_second_reviewer` | see below |
 | `stages.fulltext.screening.require_reasons` | `["exclude"]` | decisions that need criteria |
+| `stages.<stage>.validation.required` | `false` | `true`: the full run waits for a passed validation |
+| `protocol.prompts` | `ai` | `ai`: the AI drafts the screening prompts from protocol.md; `manual`: you write them |
+| `stages.extraction.pilot.size` / `field_agreement_threshold` / `max_rounds` | 3 / 0.80 / 3 | the charting pilot |
+| `stages.extraction.run.verification` | `every_record` | or `sample` (`sample_fraction`) |
+| `stages.extraction.run.require_quotes` | `false` | `true`: an AI value counts only with its quote found in the paper |
+| `llm.strategy.<task>` | `single` | per task (abstract, fulltext, extraction): one model, or `dual`: two and a judge |
 
 Human policies for the full run:
 
@@ -314,18 +335,21 @@ The built-in implementations are the defaults (`[implementations]` in
 
 | Part | Built in |
 | --- | --- |
-| `search_importer` | RIS (Embase, Web of Science, IEEE, ACM, arXiv exports), PubMed MEDLINE (.txt / .nbib), BibTeX |
+| `search_importer` | RIS (Embase, Web of Science, IEEE, ACM, arXiv exports), PubMed MEDLINE (.txt / .nbib), BibTeX, CSV |
+| `searchers` | PubMed, Europe PMC and arXiv through their APIs (`litreview search run`) |
 | `dedup` | same id, PMID, or DOI with a similar title, or the same normalised title |
 | `retrievers` | Europe PMC open-access JATS (PMCID, looked up from the PMID or DOI) |
 | `parsers` | PDF (text per page, no layout), JATS XML, HTML |
-| `classifier` | reviewer A and B, one reconsideration, a judge; not confident = `unsure` |
-| `extractor` | extractor A and B per field, a judge on disagreement |
+| `classifier` | one model (default), or reviewer A and B, one reconsideration and a judge; not confident = `unsure` |
+| `extractor` | one model (default), or extractor A and B per field and a judge on disagreement |
 
-The classifier and extractor call OpenRouter: set `OPENROUTER_API_KEY` (see `.env.example`) and, to change models,
-`[llm.models]` in review.toml (names from LitKit's model registry). `[llm.strategy] screening = "single"`
-(or `extraction = "single"`, each on its own) uses one model (`screening.reviewer_a`,
-`extraction.extractor_a`) in place of A, B and a judge;
-its `unsure` or low-confidence answers go to a person. To use your own part, name a
+The classifier and extractor call OpenRouter: set the key in the window's Settings, or
+`OPENROUTER_API_KEY` in the environment or a `.env` (see `.env.example`). Models are in
+`[llm.models]` (names from LitKit's model registry; by default Claude Haiku 4.5, with Gemini 2.5
+Flash as model B and Claude Sonnet 4.6 as the judge under `dual`; Sonnet 4.6 also drafts the
+prompts). `[llm.strategy]` sets each task (`abstract`, `fulltext`,
+`extraction`) to `single`, one model whose `unsure` or low-confidence answers go to a person, or
+`dual`, models A and B with a judge. To use your own part, name a
 Python function (`module:function`) that gets the settings and returns the object:
 
 ```toml
@@ -341,7 +365,9 @@ refuses until it is validated again.
 ```
 my-review/
 ├── review.toml          settings that differ from the defaults
-├── protocol/            protocol.md, criteria.md, extraction_form.md
+├── protocol/            protocol.md, prompts/ (abstract.md, fulltext.md, drafting.md), extraction_form.md
+├── searches/            database exports to import (then searches/imported/)
+├── fulltexts/           full texts found by hand, as <number>.pdf; to-find.csv
 ├── sheets/outbox/       sheets for the reviewers;  sheets/inbox/ for the returned ones
 ├── data/                everything the pipeline stores (JSONL); do not edit by hand
 ├── reports/             HTML reports (litreview report)
@@ -350,29 +376,19 @@ my-review/
 └── audit.jsonl          one line per command that changed data
 ```
 
-## The 2026 Agentic AI review
-
-```bash
-uv run python scripts/import_agentic_2026.py "<2026 - Agentic AI Evaluation Review>" ai2026
-uv run litreview --project ai2026 status
-```
-
-This imports the review as it was done (searches, screening, retrieval, and the extraction with
-the reviewers' checks) and shows where it stands and what deviated from the guidelines. Nothing
-is rerun: the 2026 AI outputs are imported as LitReview records. What it reproduces and what not: [docs/WORKFLOW.md §9](docs/WORKFLOW.md).
-
 ## Tests
 
 ```bash
 uv run pytest                                     # fake implementations, no network
-LITREVIEW_REGRESSION_DATA="<2026 folder>" uv run pytest tests/test_regression_*.py
+LITREVIEW_REGRESSION_DATA="<data folder>" uv run pytest tests/test_regression_*.py   # needs data outside the repository
 uv run ruff check src tests scripts
 ```
 
 The whole window, end to end: `scripts/gui_test/run.py` creates a new scoping review and runs every
 stage by clicking through the page (Playwright), with the real models (an OpenRouter key must be
-set) and simulated reviewers (`people.py`) who answer with the decisions of the 2026 review. Its
-input is a kit made from the 2026 folder by a local script that is not in the repository.
+set) and simulated reviewers (`people.py`) who answer with a set of known decisions. Its input
+(exports, PDFs, protocol, form and those decisions) is a kit made by a local script that is not in
+the repository.
 
 ```bash
 uv run --with playwright python scripts/gui_test/run.py <kit> --name gui-test

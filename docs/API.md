@@ -1,20 +1,25 @@
 # Python API (module reference)
 
-The step functions behind the `litreview` command line, for use from Python. For how to run a
-review, see the [README](../README.md).
+The functions behind the `litreview` command line, for use from Python. For how to run a review,
+see the [README](../README.md) and the [guide](GUIDE.md).
 
+LitReview is built on [LitKit](https://github.com/IU-Ultraman/LitKit) (pinned: `2198384`, 0.1.0)
+and works for any set of articles: primary studies, reviews, or any other papers. A systematic or
+scoping review (search, screening on criteria, PRISMA counts) is one way to use it; reading a
+given set of papers by study type is another. [`DESIGN.md`](DESIGN.md) explains the design.
 
-A general literature review pipeline built on [LitKit](https://github.com/IU-Ultraman/LitKit)
-(pinned: `2198384`, 0.1.0), for any kind of article: primary studies, reviews, or any other
-set of papers. A systematic or scoping review (search, screening on criteria, PRISMA counts)
-is one way to use it; reading a given set of papers by study type is another.
-[`DESIGN.md`](DESIGN.md) explains the design: steps, LitKit calls, review rules.
+## Packages
 
-**State.** The step order, storage and review sheets are done. Implementations are stubs
-that raise `NotImplementedError` until they are written: the shared ones (searchers, RIS
-importer, retriever, parsers, dedup) in LitKit's `litkit.preparation`, this pipeline's own
-(classifiers, form designer and extractor) in `src/lit_review/impl/`. The tests
-run the pipeline with fake implementations.
+| Part | What it holds |
+| --- | --- |
+| `preparation.py`, `classification.py`, `extraction.py`, `review.py`, `report.py`, `store.py` | the step functions below, one file per LitKit module: they take the project's data folder and an implementation, and store LitKit records |
+| `stages/` | one module per stage of a review (protocol, identification, screening, retrieval, extraction, appraisal, effects): its state, gates, sheets and deviations |
+| `core/` | the project and its settings (`project.py`, `config.py`, `editing.py`, `keys.py`), sampling, agreement (Cohen's κ), gates, human policies, sheets |
+| `workflow.py` | the stages in order, `status` and `next` |
+| `cli.py` | the `litreview` command line |
+| `gui/` | the browser window (`litreview gui`): server, actions, availability, page |
+| `reports/`, `synthesis.py`, `meta.py`, `export.py` | HTML reports and the PRISMA diagram, results tables, meta-analysis, `litreview export` |
+| `impl/` | the built-in implementations of LitKit's interfaces |
 
 ## Pipeline at a glance
 
@@ -28,15 +33,15 @@ texts (e.g. full-text screening) runs on the parsed documents afterwards.
 ```
              LitReview step (file)            LitKit module: calls                         implementation
     ┌──────────────────────────────────────┐
-    │ Papers               preparation.py  │  1 preparation: search, SearchImporter.load,  LitKit search.py (PubMed, Europe PMC, arXiv)
-    │  search / import a search  ─► dedup  │    DedupResult, check_search_result           LitKit search.py (RIS import)
-    │  or import_papers (a given set)      │                                               LitKit search.py (deduplicate)
+    │ Papers               preparation.py  │  1 preparation: search, SearchImporter.load,  impl/search_api.py (PubMed, Europe PMC, arXiv)
+    │  search / import a search  ─► dedup  │    DedupResult, check_search_result           impl/search.py (export import)
+    │  or import_papers (a given set)      │                                               impl/search.py (deduplicate)
     └──────────────────┬───────────────────┘
                        │ papers.jsonl (Paper)
                        ▼
     ┌──────────────────────────────────────┐
 ┌─► │ Classification   classification.py   │  2 classification: ClassificationTask,        classifiers.py
-│   │  any task: screening (criteria.md),  │    classify, Document.from_abstract             (LLMClassifier,
+│   │  any task: screening (the prompts),  │    classify, Document.from_abstract             (LLMClassifier,
 │   │  study type, topic ...               │                                                 DualReviewerClassifier)
 │   │  abstract tasks run before the full  │
 │   │  text, full-text tasks after it      │
@@ -44,8 +49,8 @@ texts (e.g. full-text screening) runs on the parsed documents afterwards.
 │                      │ with_label(task, label) ─► paper_ids
 │                      ▼
 │   ┌──────────────────────────────────────┐
-│   │ Full text            preparation.py  │  1 preparation: retrieve, register_upload,    LitKit retrieval.py (Europe PMC OA)
-│   │  retrieve ─► upload / unobtainable   │    mark_not_retrieved, parse                  LitKit parsing.py (JATS, PDF)
+│   │ Full text            preparation.py  │  1 preparation: retrieve, register_upload,    impl/retrieval.py (Europe PMC OA)
+│   │  retrieve ─► upload / unobtainable   │    mark_not_retrieved, parse                  impl/parsing.py (PDF, JATS, HTML)
 │   │  ─► parse                            │
 │   └──────────────────┬───────────────────┘
 │                      │ documents.jsonl (Document)
@@ -54,7 +59,7 @@ texts (e.g. full-text screening) runs on the parsed documents afterwards.
     ┌──────────────────────────────────────┐
     │ Extraction            extraction.py  │  3 extraction: FormDesigner, ExtractionForm,  extractors.py
     │  draft form ─► edit ─► confirm       │    extract, check_records                       (LLMFormDesigner,
-    │  ─► extract                          │                                                 LLMFormExtractor)
+    │  ─► extract                          │                                                 SingleExtractor, DualExtractor)
     └──────────────────┬───────────────────┘
                        │ records.jsonl (ExtractionRecord)
                        ▼
@@ -70,7 +75,7 @@ texts (e.g. full-text screening) runs on the parsed documents afterwards.
     │                                      │    finalize                                     (FinalClassification, FinalResult)
     └──────────────────────────────────────┘
  Under every step: store.py saves LitKit records as JSONL (StepResult outputs, failures, leads).
- Everywhere: models give quotes, implementations locate them with litkit.evidence.locate.
+ Everywhere: models give quotes, implementations locate them (litkit.evidence.locate).
 ```
 
 ## How it runs
@@ -90,10 +95,11 @@ takes the file formats it supports, so run one parser per format.
 from pathlib import Path
 from lit_review import classification as cl, extraction as ex, preparation as prep, review
 from lit_review.report import report
-from litkit.preparation.parsing import JatsParser, PdfParser
-from litkit.preparation.retrieval import EuropePMCRetriever
-from litkit.preparation.search import PubMedSearcher, deduplicate
 from lit_review.impl import classifiers, extractors
+from lit_review.impl.parsing import JatsParser, PdfParser
+from lit_review.impl.retrieval import EuropePMCRetriever
+from lit_review.impl.search import deduplicate
+from lit_review.impl.search_api import PubMedSearcher
 
 data = Path("data/my-review")
 client = ...  # any litkit.llm.LLMClient, e.g. litkit.llm.OpenRouterClient
@@ -119,20 +125,16 @@ cl.finalize_task(data, "study-type", run_id="r3")
 primary = cl.with_label(data, "study-type", "primary")
 ```
 
-For screening on inclusion / exclusion criteria, `cl.screening_tasks(criteria_md)` builds
-the two usual tasks, `abstract-screening` and `fulltext-screening`, from `criteria.md`:
-
-```markdown
-## Question
-The research question and background, as given to the models.
-## Inclusion
-1. ...        <- criterion I1
-## Exclusion
-1. ...        <- criterion E1
-```
+For screening on inclusion / exclusion criteria, `cl.screening_tasks_from_prompts(abstract,
+fulltext)` builds the two usual tasks, `abstract-screening` and `fulltext-screening`, from the two
+screening prompts (each given to the model whole; the criteria are the lines `I1. NAME. ...`,
+`E1. ...`, `FT1. ...`). `cl.screening_tasks(criteria_md)` builds them from an older
+`criteria.md` (`## Question`, `## Inclusion`, `## Exclusion`, numbered lists).
 
 ```python
-for task in cl.screening_tasks(Path("criteria.md").read_text()):
+prompts = Path("protocol/prompts")
+for task in cl.screening_tasks_from_prompts((prompts / "abstract.md").read_text(),
+                                            (prompts / "fulltext.md").read_text()):
     cl.save_task(data, task)
 cl.classify_papers(data, "abstract-screening", classifiers.LLMClassifier(client), run_id="r2")
 # ... review, finalize_task; then full text of the includes:
@@ -149,7 +151,7 @@ prep.parse_fulltexts(data, PdfParser(), run_id="r6b")                      # upl
 
 ex.draft_form(data, extractors.LLMFormDesigner(client), "What to extract", paper_ids=primary)
 ex.confirm_form(data)                                                      # after editing form.json
-ex.run_extraction(data, extractors.LLMFormExtractor(client), run_id="r7", paper_ids=primary)
+ex.run_extraction(data, extractors.SingleExtractor(client), run_id="r7", paper_ids=primary)
 ex.export_review(data, Path("sheets/extraction-1.csv"))
 review.import_review(data, Path("sheets/extraction-1.csv"))
 ex.finalize_extraction(data, run_id="r8")                                  # -> extraction/table.csv
@@ -219,7 +221,8 @@ provenance. Functions starting with `_` are internal.
 | --- | --- |
 | `decisions_file(task_id)` / `final_file(task_id)` | Paths of a task's decisions and final decisions (`classification/<task_id>/...`). |
 | `_task_dir(task_id)` | The task's folder; rejects a `task_id` that is not letters, digits, `-` and `_` (it names a folder). |
-| `screening_tasks(text)` | Preset for screening on criteria: builds `abstract-screening` and `fulltext-screening` from `criteria.md` (labels include / exclude / unsure; criteria `I1..`, `E1..`; full-text exclusions must cite criteria). |
+| `screening_tasks_from_prompts(abstract, fulltext)` | Preset for screening on criteria: builds `abstract-screening` and `fulltext-screening` from the two screening prompts (labels include / exclude / unsure; criteria `I1..`, `E1..`, `FT1..`; full-text exclusions must cite criteria). |
+| `screening_tasks(text)` | The same from an older `criteria.md`. |
 | `tasks(data)` | All saved tasks, by `task_id`. |
 | `save_task(data, task)` | Adds or replaces a task in `tasks.json`; a changed task makes its earlier decisions stale. |
 | `load_task(data, task_id)` | One task. |
@@ -269,33 +272,43 @@ action are skipped.
 | `_task(data, task_id)` | Counts of one classification task. |
 | `_extraction(data)` | Extraction counts, or `None` before there is a form. |
 
-### `src/lit_review/impl/` — this pipeline's own implementations (stubs)
+### `src/lit_review/impl/` — the built-in implementations
 
-Implementations every pipeline needs come from LitKit (`litkit.preparation`, stubs there
-too), in the file of their step: `search` (`PubMedSearcher`, `EuropePMCSearcher`,
-`ArxivSearcher`, `RisImporter`, `deduplicate`), `retrieval` (`EuropePMCRetriever`), `parsing`
-(`JatsParser`, `PdfParser`).
-`impl/` holds only this pipeline's own implementations.
+`[implementations]` in `defaults.toml` names each; a project can name its own instead
+(`module:function`, given the settings, returning the object).
 
-| File | Class / function | Interface | What it will do |
+| File | Class / function | Interface | What it does |
 | --- | --- | --- | --- |
-| `classifiers.py` | `LLMClassifier(client)` | `Classifier` | One model assigns the task's labels (any task: screening, study type, ...). |
-| | `DualReviewerClassifier(client)` | `Classifier` | Reviewer A and B, reconciliation, then a judge. |
+| `search.py` | `ExportImporter`, `importer(cfg)` | `SearchImporter` | Reads database exports: RIS, PubMed MEDLINE, BibTeX, CSV. |
+| | `deduplicate`, `dedup(cfg)` | — | Merges records with the same id, PMID, DOI with a similar title, or normalised title. |
+| `search_api.py` | `PubMedSearcher`, `EuropePMCSearcher`, `ArxivSearcher`, `searchers(cfg)` | `Searcher` | Searches through the databases' APIs and returns every record. |
+| `retrieval.py` | `EuropePMCRetriever`, `retrievers(cfg)` | `Retriever` | Open-access full texts (JATS) from Europe PMC; anything else becomes `needs_upload`. |
+| `parsing.py` | `PdfParser`, `JatsParser`, `HtmlParser`, `parsers(cfg)` | `Parser` | Full texts into `Document`s with sections. |
+| `classifiers.py` | `LLMClassifier(client)` | `Classifier` | One model assigns the task's labels (screening, study type, ...). |
+| | `DualReviewerClassifier(client)` | `Classifier` | Models A and B, a reconsideration, then a judge. |
+| | `ScreeningClassifier`, `classifier(cfg)` | `Classifier` | The one or two models each stage's `[llm.strategy]` asks for. |
 | `extractors.py` | `LLMFormDesigner(client)` | `FormDesigner` | Drafts the form's fields. |
-| | `LLMFormExtractor(client)` | `FormExtractor` | Fills the form, one record per field with located evidence. |
+| | `SingleExtractor(client)`, `DualExtractor(client)`, `extractor(cfg)` | `FormExtractor` | Fills the form, one record per field; a quote may join several passages, each located in the text (`locate_quote`). |
+| `llm.py` | `client(cfg)` | `LLMClient` | OpenRouter, with the models of `[llm.models]`. |
+| `replay.py` | `ReplayClassifier`, `ReplayExtractor` | `Classifier`, `FormExtractor` | Recorded AI outputs given back instead of calling a model (`LITREVIEW_REPLAY`), e.g. to rerun an earlier review. |
 
-Each class has the one method its interface defines (`classify`, `draft` or `extract`), with the interface's
-signature; the method raises `NotImplementedError` for now. Classes that use an LLM take a
-LitKit `LLMClient`. Models give quotes; implementations
-locate them with `litkit.evidence.locate`.
+Models give quotes; implementations locate them in the text, never trusting positions from a
+model.
 
 ### `tests/`
 
 | File | What it covers |
 | --- | --- |
-| `conftest.py` | Fake implementations (searcher, dedup, classifier, retriever, parser, form designer, extractor) and `fill`, which fills a sheet as reviewers would. |
-| `test_pipeline.py` | A screening review with fakes (search to report, a reviewer correction, two reviewers agreeing); a given set of papers classified by study type with only primary studies extracted; re-runs doing nothing, sheet errors, an unobtainable paper, revised criteria making decisions stale, a new parser version re-parsing and re-screening, a correction of the wrong type not applied. |
-| `test_impl.py` | Every stub in `impl/` raises `NotImplementedError`. |
+| `conftest.py` | Fake implementations (no network, no LLM) and `fill`, which fills a sheet as reviewers would. |
+| `test_pipeline.py` | The step functions with fakes: a screening review end to end, a given set of papers by study type, re-runs, stale decisions, sheet errors. |
+| `test_workflow.py` | The review through the command line with fakes: protocol and AI-drafted prompts, search rounds, calibration and validation gates, the human policies, adjudication, retrieval, extraction, export. |
+| `test_gui.py` | The browser window's actions and its server, over HTTP. |
+| `test_editing.py` | The settings form over `review.toml`. |
+| `test_impl_*.py` | Each built-in implementation: export import and dedup, API searchers, retrieval, parsers, the LLM classifiers and extractor (scripted replies), replay. |
+| `test_meta.py` | Meta-analysis against published reference values. |
+| `test_regression_*.py` | Regression on a real review's data, which stays outside the repository (skipped without `LITREVIEW_REGRESSION_DATA`). |
+
+The whole browser window, end to end with real models: `scripts/gui_test/run.py` (README, Tests).
 
 ## Development
 

@@ -1,423 +1,261 @@
-# Guide: running our scoping review with LitReview
+# Running a scoping review in LitReview, step by step
 
-This guide walks through a scoping review from start to finish with LitReview, following how
-our team splits the work (the 2026 Agentic AI review followed this process). Every command is
-explained in [README.md](../README.md); the reason behind each rule is in
-[WORKFLOW.md](WORKFLOW.md).
+Everything happens in one browser window on your computer. You write the protocol, put files in
+fixed folders, and press the highlighted button; the window sends sheets to the reviewers, and the
+AI does the screening and charting under the rules of PRISMA-ScR and JBI.
 
-中文版：[GUIDE.zh.md](GUIDE.zh.md)
-
-## 0. Roles
-
-| Role | Who (example) | Does |
+| Stage | What happens | In the test run |
 | --- | --- | --- |
-| Operator | one person, e.g. Zhaohui | the only one who runs `litreview`: imports searches, draws samples, sends and collects sheets, makes reports |
-| Reviewers A and B | Zhaohui, Qinglin | fill CSV sheets: calibration, validation, screening, extraction pilot, checking |
-| Adjudicator | a third person, e.g. Yu | fills only adjudication sheets: disagreements, and corrections of AI output |
-
-The operator may also be a reviewer, but then fills only their own sheet like everyone else.
-The project is one folder in a place everyone can reach (e.g. Dropbox). **Only the operator
-runs commands**, one at a time; the others only put filled sheets into `sheets/inbox/`.
-
-## 1. One-time setup (operator)
-
-```bash
-git clone https://github.com/IU-Ultraman/LitReview && cd LitReview
-uv sync
-source .venv/bin/activate          # litreview then works from any folder
-```
-
-AI screening and extraction call models through OpenRouter. Put the key in the environment or
-in a `.env` file in the project folder or above it, and **never commit it**:
-
-```bash
-cp .env.example ~/Dropbox/reviews/.env    # then fill in the key
-```
-
-Model calls, with their cost, are logged to `runs/llm_calls.jsonl` in the project folder (or
-to the file `LITKIT_LLM_LOG` names). There is no spending cap yet: the first time with a real model, run the validation set
-(about 100 papers), look at the cost, then run everything.
-
-**Choosing models**: in `review.toml`, only what changes:
-
-```toml
-[llm.strategy]           # screening and extraction, each on its own
-screening = "dual"       # dual: models A and B, a judge when they disagree or are unsure (default)
-extraction = "single"    # single: one model (reviewer_a / extractor_a), cheaper; its unsure or
-                         #         low-confidence answers go to a person
-[llm.models]
-"screening.reviewer_a" = "claude_haiku_4_5"
-"screening.reviewer_b" = "gpt_5_mini"
-```
-
-Model names come from LitKit's model registry. After changing the screening strategy or a screening
-model, run `validate run-ai` again; after changing extraction's, pilot again. The older
-`[llm] strategy = "dual"` (one value for both) still works.
-
-## 2. The whole process
-
-| # | Stage | Operator runs | Reviewers | PRISMA item |
-| --- | --- | --- | --- | --- |
-| 1 | Project and protocol | `init`, `protocol lock` | agree on the criteria | protocol, registration |
-| 2 | Searches | `search add` (once per database), `dedup` | — | search strategy, records identified |
-| 3 | Abstract calibration | `calibrate new abstract` | A and B screen the same 25, blind | screening methods |
-| 4 | Abstract validation | `validate new abstract`, `validate run-ai abstract` | A and B screen 100, blind | use and validation of AI |
-| 5 | Abstract screening | `screen run abstract`, `screen export abstract` | A screens all, blind; disagreements to the adjudicator | records screened and excluded |
-| 6 | Full-text retrieval | `fulltext retrieve`, `upload`, `unavailable`, `parse` | help find full texts | reports not retrieved, by reason |
-| 7 | Full-text calibration, validation, screening | as 3–5 with `fulltext` | cite the criterion of each exclusion | full-text exclusions, by reason |
-| 8 | Data extraction | `form confirm`, `extract ...` | pilot on 3 studies; check every AI record | data collection |
-| 9 | Risk of bias (systematic) | `appraise export`, `appraise adjudicate` | appraise every study on every domain, blind | risk of bias (11) |
-| 10 | Meta-analysis, certainty (systematic) | `effects ...`, `certainty ...` | chart the effect data; rate GRADE | synthesis, certainty (12-15) |
-| 11 | Writing up | `report`, `export` | check the Methods and Results text | flow diagram, Methods, Results |
-
-Everything below can also be done in the window, `litreview gui` (a page in the browser; README:
-"The window"): the
-stages, their next step and every action as buttons; the commands are shown here because the
-window runs exactly these.
-
-Whenever unsure what to do next:
-
-```bash
-litreview status      # every stage: where it stands, whom it waits for, deviations, the next command
-```
-
-## 3. Step by step
-
-### 3.1 Create the project, lock the protocol
-
-```bash
-litreview init agentic-ai-2027 --type scoping     # in reviews/agentic-ai-2027 of the LitReview folder
-# or anywhere: litreview init ~/Dropbox/reviews/agentic-ai-2027 --type scoping
-cd reviews/agentic-ai-2027                        # or: litreview --project agentic-ai-2027 <command>
-```
-
-**Choose the type of review first** (`--type`; asked in the terminal if left out; the GUI's New
-project window asks too):
-
-| | Scoping `scoping` | Systematic `systematic` |
-| --- | --- | --- |
-| For | mapping the evidence on a broad question (JBI) | answering a focused question |
-| Reported with | PRISMA-ScR | PRISMA 2020 |
-| Protocol template | PCC and the PRISMA-ScR sections | PICO, risk of bias, meta-analysis, GRADE |
-| Stages | up to data charting; critical appraisal optional | adds risk of bias, effect data and meta-analysis, GRADE |
-
-`status` and the window list only the stages of that type of review, named as in it (data
-charting in a scoping review, data extraction in a systematic one).
-
-Edit three files:
-
-- `review.toml`: only what differs from the defaults. At least:
-
-  ```toml
-  [review]
-  reviewers = ["Zhaohui", "Qinglin"]
-  adjudicator = "Yu"
-  [protocol]
-  registration = "OSF: 10.17605/OSF.IO/XXXXX"   # empty if not registered (a deviation)
-  ```
-
-- `protocol/protocol.md`: the protocol (question, PCC, databases, methods).
-- `protocol/criteria.md`: the eligibility criteria in a fixed form: `## Question`,
-  `## Inclusion` (numbered I1, I2, ...), `## Exclusion` (E1, ...), and optionally
-  `## Full-text exclusion` (FT1, ..., full-text stage only).
-
-Then lock it:
-
-```bash
-litreview protocol lock
-```
-
-Screening cannot start before the lock. To change the criteria later:
-`litreview protocol amend --reason "why"`. Calibration and validation of the stages it affects
-start again, and the amendment appears in the reports.
-
-### 3.2 Searches
-
-**Through the API** (PubMed, Europe PMC, arXiv): LitReview searches the database itself, records
-the query, the date limits, the date it ran and the hit count, fetches every record (it refuses
-a query with more hits than `--max`, default 10,000), and keeps the raw responses in
-`data/searches/<run>/`:
-
-```bash
-litreview search run --source pubmed    --round 1 --query '("AI agent"[tiab] OR ...) AND ...' --from 2023-01-01
-litreview search run --source europepmc --round 1 --query '...'
-litreview search run --source arxiv     --round 1 --query 'abs:"AI agent" AND ...'
-```
-
-For PubMed, put `NCBI_EMAIL` (and an `NCBI_API_KEY`, for faster searches) in `.env`.
-
-**Databases without an API** (Embase, Web of Science, Scopus, CINAHL, PsycINFO, Cochrane, IEEE,
-ACM, ...): search on the website, export as RIS, PubMed MEDLINE (.txt), BibTeX or CSV, and import
-each file once, with the query copied **exactly**:
-
-```bash
-litreview search add exports/embase.ris --round 1 --source Embase           --date 2027-01-10 --query "..."
-litreview search add exports/wos.ris    --round 1 --source "Web of Science" --date 2027-01-10 --query "..."
-```
-
-A CSV needs a header row with `title` and any of `authors` (separated by `;`), `year`, `journal`,
-`doi`, `pmid`, `abstract`, `id`: any source can be put into that table.
-
-**Other methods** (PRISMA 2020: citation searching, websites, organisations, experts): import the
-records with `--other`, and say in `--query` how they were found. The flow diagram counts them
-apart from the databases:
-
-```bash
-litreview search add refs.csv --round 1 --source "reference lists" --other "citation searching" \
-    --date 2027-02-01 --query "backward citation searching of the included studies"
-litreview dedup
-```
-
-An update search is `--round 2` with the same commands. Only the new records are screened; with
-unchanged criteria and classifier, the earlier calibration and validation still hold.
-
-### 3.3 Title and abstract screening
-
-**a. Calibration** (JBI: the two agree well enough on the same random 25 before screening):
-
-```bash
-litreview calibrate new abstract
-```
-
-Two sheets appear in `sheets/outbox/`: `abstract-calibration-1-Zhaohui.csv` and
-`abstract-calibration-1-Qinglin.csv`. The operator sends each to its reviewer; they fill them
-**independently** (no discussion, no AI output shown) and put them in `sheets/inbox/`:
-
-```bash
-litreview import sheets/inbox/abstract-calibration-1-*.csv
-litreview adjudicate abstract                       # if they disagree: a sheet for the adjudicator
-litreview import sheets/inbox/abstract-adjudication-01.csv
-```
-
-`status` shows the round's κ and agreement. The latest round must reach κ ≥ 0.80 and 75%
-agreement, after at least two rounds. If it fails: discuss the disagreements, `protocol amend` if
-the criteria need it, then `calibrate new abstract` again.
-
-**b. Validation** (the AI against the reviewers' consensus, before the full run):
-
-```bash
-litreview validate new abstract                     # 100 new papers; both reviewers screen them blind
-litreview import sheets/inbox/abstract-validation-1-*.csv
-litreview adjudicate abstract                       # disagreements to the adjudicator, then import
-litreview validate run-ai abstract                  # the AI screens the same 100; prints κ, sensitivity, specificity
-```
-
-It passes at κ ≥ 0.80 and sensitivity ≥ 0.95. If not, change the prompt or the models and run
-`validate run-ai abstract` again. A changed model or prompt must pass validation again.
-
-**c. Full run** (default: the AI is the second reviewer):
-
-```bash
-litreview screen run abstract                       # the AI screens every record; refuses unless a and b passed
-litreview screen export abstract                    # sheets: reviewer A screens every record blind
-litreview import sheets/inbox/abstract-screening-01-*.csv
-litreview adjudicate abstract                       # person vs AI disagreements and AI unsure, to the adjudicator
-litreview import sheets/inbox/abstract-adjudication-02.csv
-```
-
-Done when `status` shows `✔ abstract`.
-
-### 3.4 Full-text retrieval
-
-```bash
-litreview fulltext retrieve                         # open-access full texts from Europe PMC first
-litreview status                                    # lists the papers to find by hand
-litreview fulltext upload M00123 ~/Downloads/paper.pdf
-litreview fulltext unavailable M00456 --reason cannot-download
-litreview fulltext parse
-```
-
-Reasons: `cannot-download`, `no-identifier`, `withdrawn`, `not-in-language`, `other` (with
-`--note "..."`). They appear in the PRISMA flow diagram.
-
-### 3.5 Full-text screening
-
-The same three steps with `fulltext` in place of `abstract`: 10 papers per calibration round,
-80 for validation. Every full-text exclusion needs a criterion (e.g. `E2` or `FT3`), from a
-person or the AI.
-
-### 3.6 Data extraction
-
-```bash
-litreview form confirm          # the first time, writes a template to protocol/extraction_form.md
-```
-
-Edit `protocol/extraction_form.md`, one row per field:
-
-```markdown
-| Field | Type | Description |
-| --- | --- | --- |
-| study_design | category: benchmark \| retrospective \| prospective \| other | Study design, pick one |
-| clinical_domain | list | Clinical domains, any number |
-| dataset_size_total | number | Cases evaluated in total |
-| study_aim | text | The study aim, verbatim |
-```
-
-```bash
-litreview form confirm                    # locks the form (a later change is a new version)
-litreview extract pilot new               # pilot: both reviewers chart the same 3 studies, blind
-litreview import sheets/inbox/extraction-pilot-1-*.csv
-litreview extract pilot run-ai            # the AI charts the same 3
-litreview extract adjudicate              # reviewer disagreements to the adjudicator, then import
-litreview extract run                     # after the pilot passed: the AI charts every included study
-litreview extract export                  # sheets: a reviewer checks every AI record
-litreview import sheets/inbox/extraction-verification-01-*.csv
-litreview extract adjudicate              # corrections to the adjudicator, then import
-```
-
-The final values are `data/extraction/table.csv`: one row per study, one column per field.
-
-### 3.7 Risk of bias (systematic reviews)
-
-Systematic reviews only (`type = "systematic"`); name the tool in `[stages.appraisal] tool = "RoB 2"`
-for the Methods text. Scoping reviews do not appraise (PRISMA-ScR item 12 lists it as optional; a
-team that does can set `[stages.appraisal] enabled = true` in review.toml).
-
-```bash
-litreview appraise export        # the first time, writes a RoB 2 template to protocol/appraisal_tool.md
-```
-
-Edit `protocol/appraisal_tool.md` to the protocol's tool (RoB 2, ROBINS-I, a JBI checklist, ...),
-one domain per row, the judgements from best to worst:
-
-```markdown
-| Domain | Question | Judgements |
-| --- | --- | --- |
-| D1 Randomisation | Bias arising from the randomisation process? | low \| some concerns \| high |
-```
-
-```bash
-litreview appraise export        # one sheet per reviewer: every study x domain, blind
-litreview import sheets/inbox/appraisal-judgment-01-*.csv
-litreview appraise adjudicate    # disagreements to the adjudicator, then import
-```
-
-A study's overall judgement is its worst domain. Results: `reports/appraisal.html`,
-`results/11-appraisal/`.
-
-### 3.8 Meta-analysis and certainty of evidence (systematic reviews)
-
-List the outcomes in `protocol/outcomes.md` (the first `litreview effects export` writes a
-template):
-
-```markdown
-| Outcome | Measure | Design | Description |
-| --- | --- | --- | --- |
-| mortality | RR | rct | All-cause mortality at 30 days |
-```
-
-Measures: OR, RR, RD (events and totals per group), MD, SMD (mean, SD, n per group), HR or
-ratio (estimate and 95% CI), difference (estimate and 95% CI). Design (rct or observational)
-is where GRADE starts.
-
-```bash
-litreview effects export         # each reviewer charts every outcome's numbers from every study (NR if not reported)
-litreview import sheets/inbox/effects-judgment-01-*.csv
-litreview effects adjudicate     # numbers the two charted differently
-litreview certainty export       # GRADE per outcome: risk of bias, inconsistency, indirectness, imprecision,
-                                 # publication bias (and the upgrades for observational evidence)
-litreview import sheets/inbox/certainty-judgment-01-*.csv
-litreview certainty adjudicate
-litreview report                 # reports/meta-analysis.html: forest plots, summary of findings
-```
-
-Pooling is inverse-variance random effects (DerSimonian-Laird), with the fixed-effect result,
-Q, tau² and I²; Egger's test from 10 studies. Results: `results/12-meta-analysis/`.
-
-### 3.9 Writing up
-
-```bash
-litreview report
-litreview export      # every step as CSV in results/, for the supplementary material
-```
-
-`results/` has one numbered folder per step (00-protocol, 01-identification, 02-deduplication,
-03-abstract-screening, 04-fulltext-retrieval, 05-fulltext-screening, 06-extraction, 07-prisma,
-08-reports, 09-audit, 10-synthesis); `results/README.md` lists every file and the PRISMA numbers.
-
-**Results (PRISMA-ScR items 18, 20, 21):** `reports/synthesis.html` and `results/10-synthesis/`
-hold the characteristics table (one row per included source: first author, year, title,
-journal, database and the charted fields), the summary of each field (sources per value with
-percentages; median, IQR and range of numbers; reported or not), the sources by year, and a
-first draft of the Results paragraph. Choose the fields in `review.toml`:
-
-```toml
-[synthesis]
-characteristics = ["study_design", "clinical_domain", "task_type"]   # [] = every field
-summarize = []                                                       # [] = every non-text field
-```
-
-A value still waiting for a person is counted as "awaiting", never as not reported.
-
-**Figures:** `litreview export` also writes `results/figures/`, each figure as PDF (vector), PNG
-(300 dpi) and SVG: the PRISMA flow diagram, sources by year, one chart per charted field
-(`[synthesis] figures = [...]` picks the fields; default: those summarized), and, when the
-review has them, the appraisal traffic-light and summary plots and each outcome's forest plot
-(and funnel plot from 10 studies). `reports/synthesis.html` shows the charts too.
-
-Open `reports/status.html`; its navigation leads to every report:
-
-- `prisma.html`: the PRISMA 2020 / PRISMA-ScR flow diagram; marked "Not final" while records
-  still wait.
-- **"For the Methods section"** at the end of each stage report: a Methods paragraph generated
-  from the data (κ, rounds, validation results, who decided what). Check it before use.
-- The deviation list at the end of `status.html`: fix each one or justify it in the manuscript.
-
-## 4. Rules for filling sheets (send to the reviewers)
-
-- Fill only your own sheet; its name has your name in it.
-- Screening: `decision` is `include` or `exclude`; for an exclusion, `failed_criteria` gives the
-  criteria, e.g. `E1` or `E1; FT2` (required at full text); `confidence` may be `high`, `medium`
-  or `low`; `notes` is free.
-- Extraction pilot: the value in `value`; `NR` if not reported, several values as `a; b`, yes or
-  no for a boolean.
-- Checking: `check` is `correct`, or `wrong` with the right value in `value`.
-- Adjudication: screening uses `decision`; extraction `check` is the name of the person who is
-  right (or `ai`), or `value` with the right value.
-- Do not change other columns, delete rows or rename the file. A sheet can be filled and
-  returned in parts: empty rows are skipped and counted the next time.
-
-When a sheet has a problem, `import` refuses the whole sheet and names every bad row; fix and
-import again.
-
-## 5. Common situations
-
-| Situation | What to do |
+| 1. [Protocol](#1-create-the-review-and-write-the-protocol) | the AI drafts the screening prompts from your protocol; you correct them and lock | v1 locked |
+| 2. [Searches](#2-import-the-searches-and-remove-duplicates) | import the database exports, remove duplicates | 130 records → 90 unique (12 exports) |
+| 3. [Title and abstract](#3-title-and-abstract-screening) | calibration, AI screening, people, adjudication | 90 screened → 38 included |
+| 4. [Full-text retrieval](#4-get-the-full-texts) | open access, then PDFs saved by paper number | 36 of 38 full texts |
+| 5. [Full-text screening](#5-full-text-screening) | as stage 3, on full texts | 36 assessed → 21 included |
+| 6. [Data charting](#6-data-charting) | form, pilot, AI charting, every value checked | 21 sources × 8 fields |
+
+> **About the example.** This guide follows a complete test run: a new scoping review of 90 papers
+> on the evaluation of AI agents in healthcare. The AI steps called real models (Claude Sonnet 4.6
+> drafted the prompts; Claude Haiku 4.5 screened and charted). The reviewers Ana and Ben and the
+> adjudicator Chen were simulated: they answered with a set of known decisions. Every screenshot
+> comes from that run, which can be repeated with `scripts/gui_test/run.py`.
+
+## Before you start
+
+### Open the window
+
+1. Get the code and install: `git clone https://github.com/IU-Ultraman/LitReview`, then
+   `cd LitReview` and `uv sync`.
+2. Start it: `uv run litreview gui`. Your browser opens `http://127.0.0.1:8765/`. Keep the
+   terminal open; Ctrl+C stops it.
+3. The window only answers on this computer. Projects are folders under `reviews/`.
+
+### How the window works
+
+- The **stages** are on the left; a green tick means done.
+- The card at the top says the **next step**; its button is the one to press.
+- Below, every action is grouped by task. A **grey button** cannot be used yet, and says why
+  under its name.
+- **Output** at the bottom shows each command it ran: the same `litreview` commands as the
+  command line.
+
+### The folders you use
+
+| Folder | What goes in it |
 | --- | --- |
-| A reviewer filled half the sheet | import it; `status` shows how many rows are left |
-| The criteria must change | `litreview protocol amend --reason "..."`, then calibrate and validate again as `status` says |
-| Update search half a year later | `search add ... --round 2`, `dedup`, then `screen run` and `screen export` |
-| Calibration keeps failing | discuss, clarify the criteria (`protocol amend`), `calibrate new` |
-| A gate failed but the step must run | add `--force`; it is recorded as a deviation and shown in the reports |
-| New model or prompt | `validate run-ai` again; `screen run` refuses until it passes |
-| A full text cannot be found | `fulltext unavailable <id> --reason ...` |
-| Who did what, when | `audit.jsonl`: one line per command that changed data |
+| `searches/` | the export files from each database; moved to `searches/imported/` once imported |
+| `sheets/outbox/` | sheets the window writes for each person; send them |
+| `sheets/inbox/` | the filled sheets that come back; then press **Import sheets** |
+| `fulltexts/` | PDFs you download, each named by its paper number, e.g. `12.pdf` |
+| `reports/`, `results/` | the HTML reports and the exported results |
 
-## 6. Continuing the 2026 Agentic AI review
+You never pick a file in a dialog: the window looks in these folders.
 
-```bash
-uv run python scripts/import_agentic_2026.py "<2026 - Agentic AI Evaluation Review folder>" ai2026
-litreview --project ai2026 status
-```
+## 1. Create the review and write the protocol
 
-`status` then lists the remaining work, roughly:
+Screening cannot start until the protocol is locked. The AI writes the two screening prompts from
+your protocol; you read and correct them.
 
-1. `litreview adjudicate abstract`: the two abstract calibration disagreements never resolved
-   (M00016, M00028).
-2. `litreview adjudicate fulltext`: the full-text calibration disagreement (M00095).
-3. The round-2 UNSURE sheets sent again in `sheets/outbox/` (`fulltext-screening-01-ai-Zhaohui.csv`
-   and `...-Qinglin.csv`, 45 papers each): the returned sheets are not in the folder; have the
-   same reviewers fill them, or copy in the decisions from the originals if found.
-4. `litreview extract run`: 208 included studies have no extraction yet (needs the API key).
-   Then `extract export` to have the records of Xuguang's and Yuhang's papers that were not
-   checked in 2026 checked.
-5. The deviation list: fix or justify each. WORKFLOW.md §9 lists which 2026 numbers reproduce
-   and which do not.
+1. Click the project name at the top left, then **New review…**. Choose **Scoping review**, give a
+   name, and **Create**.
+2. Open **Settings**. Enter the **Reviewers** (at least two, one per line), the **Adjudicator** who
+   settles disagreements, and the **registration** number if you have one (empty is listed as a
+   deviation). Paste the **OpenRouter API key** once; it stays on this computer, never in the
+   project folder. **Save**.
+3. Press **Edit the protocol (protocol.md)**. Write the question, the eligibility criteria (PCC),
+   the sources and the dates in the editor in the page, and **Save** (or Ctrl+S).
 
-## 7. Not there yet
+![The New review dialog with Scoping review selected](images/new-review.jpg)
+*New review: the type decides the stages and the guideline.*
 
-- Network meta-analysis, subgroup analysis and meta-regression.
-- Searching databases through their APIs (for now: search on the website, export, import).
-- A cap on LLM spending.
-- The classifier and extractor are tested with scripted replies only: check them on a
-  validation set the first time they run on a real model.
+![Review settings with reviewers Ana and Ben and adjudicator Chen](images/settings.jpg)
+*Settings: reviewers Ana and Ben, adjudicator Chen. A changed setting is marked.*
+
+4. Press **AI writes the screening prompts**. In about a minute the AI writes
+   `prompts/abstract.md` and `prompts/fulltext.md`: inclusion criteria I1…, exclusion criteria
+   E1…, full-text checks FT1…, decision rules and worked examples.
+5. **Read both prompts** (**Edit the title and abstract prompt**, **Edit the full-text prompt**)
+   and correct them. In the test the AI drew five inclusion and five exclusion criteria from the
+   protocol, plus four full-text checks.
+6. To change how the AI writes prompts (more examples, another language), use **Edit how the AI
+   writes them** and press the AI button again; earlier prompts are kept in `prompts/previous/`.
+7. Press **Lock the protocol**. Any later change to the protocol or prompts needs **Amend the
+   protocol**, with a reason.
+
+![The protocol open in the editor inside the page](images/protocol-editor.jpg)
+*The protocol is edited in the page; Save or Ctrl+S.*
+
+![The title and abstract prompt the AI wrote](images/prompt-drafted.jpg)
+*The prompt the AI drafted from the protocol, ready to read and correct.*
+
+## 2. Import the searches and remove duplicates
+
+One export per database and search round, each with the exact strategy, as PRISMA asks.
+
+1. Export the results from each database (RIS, PubMed MEDLINE, BibTeX or CSV) and put the files in
+   the project's `searches` folder (**Open the searches folder**). Give files from different
+   rounds different names.
+2. Press **Import a database export**. Choose the file, the database, the search round (1 for the
+   first search, 2 for an update), the date it ran, and paste the **search strategy exactly as
+   run**. **Run**. Repeat for each file.
+3. Press **Deduplicate**.
+
+![The Import a database export form](images/import-form.jpg)
+*Importing the PubMed export of round 1 with its search string.*
+
+> **In the test.** 12 export files from six databases and two rounds, 130 records; deduplication
+> left 90 unique records.
+
+## 3. Title and abstract screening
+
+First the two reviewers calibrate on the same random papers; then the AI screens every record;
+then people decide with it, and an adjudicator settles every disagreement.
+
+### Calibration (required)
+
+1. Press **New calibration round**. The window draws 25 random papers and writes one sheet per
+   reviewer in `sheets/outbox`.
+2. Send each reviewer their sheet. They screen blind and fill the columns below, without changing
+   the others.
+3. Put the returned sheets in `sheets/inbox`. The **Import sheets** button at the top shows how
+   many wait; press it.
+4. If they disagree, press **Send disagreements to the adjudicator**, send that sheet, and import it
+   when it comes back.
+5. A round passes at κ ≥ 0.80 and agreement ≥ 75%, after at least two rounds; until then the
+   window offers a new round.
+
+| Column | What the reviewer writes |
+| --- | --- |
+| `decision` | `include` or `exclude` |
+| `confidence` | `high`, `medium` or `low` |
+| `failed_criteria` | the criteria an excluded paper fails, e.g. `E1` or `E1; FT1` (required at full text) |
+| `notes` | anything for the adjudicator |
+
+![The two calibration sheets written to sheets/outbox](images/calibration-sent.jpg)
+*One sheet per reviewer, in sheets/outbox.*
+
+![The stage waiting for the sheets, Import sheets showing 2](images/inbox-ready.jpg)
+*Waiting for the sheets; Import sheets counts the files in the inbox.*
+
+> **In the test.** Round 1 had 3 disagreements in 25 papers: κ 0.76, below 0.80, so it did not
+> pass; Chen settled the three. Round 2 reached κ 0.83 and passed.
+
+### The AI screens, people decide with it
+
+1. Validation of the AI against the reviewers is optional (Settings); the test skipped it.
+2. Press **AI screens every record**. Here it took about 4 minutes for 90 records.
+3. Press **Send screening sheets**. By default a person also screens every record the AI
+   screened, blind, and the AI counts as the second reviewer.
+4. Import the sheets, then **Send disagreements to the adjudicator** and import that sheet. The
+   stage is done when every record has a final decision.
+
+![Calibration passed: the next step is AI screens every record](images/gates-passed.jpg)
+*Calibration passed: the next step is the AI run.*
+
+> **In the test.** The AI and the person disagreed on 14 records; Chen decided them. 38 of 90 went
+> on to full text.
+
+## 4. Get the full texts
+
+The window finds what is open access; you download the rest and save each PDF under its paper
+number.
+
+1. Press **Download open-access full texts**. In the test it found 12 of 38.
+2. Press **List the full texts to find (by number)**. It writes `fulltexts/to-find.csv`: number,
+   file name, title, DOI and a link for each missing paper.
+3. Download each and save it in the `fulltexts` folder as `<number>.pdf`, e.g. `12.pdf`.
+4. Press **Upload the full texts in the fulltexts folder**. All of them are matched by number at
+   once.
+5. For papers you cannot get, press **Mark full texts unavailable**, tick them, and give the reason
+   (PRISMA reports it).
+6. Press **Parse full texts**: the PDFs become text the AI can read.
+
+![Mark full texts unavailable: two papers ticked, reason other](images/unavailable-form.jpg)
+*Two papers exist only as abstracts: marked unavailable with the reason.*
+
+![Full-text retrieval done: 36 full texts ready](images/retrieval-done.jpg)
+*36 full texts parsed; the stage is done.*
+
+## 5. Full-text screening
+
+The same steps as the abstract stage, on full texts; an exclusion must name its criterion, because
+the PRISMA diagram reports the reasons.
+
+1. **New calibration round**: 10 full texts per round, at least two rounds. Import the sheets;
+   send disagreements to the adjudicator.
+2. **AI screens every record** (about 3 minutes for 36 full texts here).
+3. **Send screening sheets**, import, **Send disagreements to the adjudicator**, import.
+
+![Full-text screening with calibration passed](images/fulltext-gates.jpg)
+*Both calibration rounds passed (κ 0.80); the AI run is next.*
+
+> **In the test.** 21 included and 15 excluded (8 for E1, 7 for FT1); 5 disagreements between the
+> AI and a person went to Chen.
+
+## 6. Data charting
+
+You write the charting form; the reviewers and the AI pilot it on the same papers; then the AI
+charts every included source and a person checks every value.
+
+1. Press **Edit the form**. One table row per field: name, type (`text`, `number`,
+   `category: a | b`, `list`) and a description the AI follows. The test used 8 fields.
+2. Press **Confirm the charting form**. Changing it later makes a new version, and the pilot starts
+   again.
+3. Press **New pilot round** (3 papers). Both reviewers fill the value of every field; import.
+4. Press **AI charts the pilot sources**. The pilot passes when the AI agrees with the reviewers on
+   at least 80% of all the pilot's values (the window lists the fields below 80%); after three
+   failed rounds it asks you to make the form clearer and confirm it again.
+
+![The charting form open in the editor](images/form-editor.jpg)
+*The form is a table of fields, edited in the page.*
+
+![Data charting: pilot round 3 did not pass](images/pilot-failed.jpg)
+*Three pilot rounds failed: the window asks for a clearer form.*
+
+> **In the test the pilot did not pass at first.** The AI agreed with the reviewers on 50%, 67%
+> and 71% of the values in the three rounds of the revised form: many of its answers had been set
+> aside because their quote was not found in the paper, and several fields (study design,
+> evidence stage, human in the loop) are judgement calls. The run went on with
+> `litreview extract run --force` on the command line, which the window lists as a deviation to
+> justify in the Methods. With the default `require_quotes = false` a value whose quote is not
+> found is kept for the checker; with it, the same review passes the pilot in round 2 at 88%,
+> with no forced run.
+
+5. Press **AI charts every included source**.
+6. Press **Send checking sheets**. For each value the reviewer writes `correct`, or `wrong` and the
+   right value (`NR` if the paper does not report it). The sheet shows the AI's quote next to each
+   value; when the quote was not found in the paper, the evidence column ends with
+   `[quote not found in the text]`, so check that value against the paper. In Settings, "An AI
+   value needs its quote found in the paper" makes such values count as not reported instead (the
+   checker then enters them).
+7. Import, then **Send disagreements to the adjudicator** and import. The stage is done when every
+   value is final; the table is in `data/extraction/table.csv`.
+
+![Data charting done: 21 sources of evidence charted](images/charting-done.jpg)
+*21 sources charted; every value checked by a person.*
+
+## 7. Reports and results
+
+The reports are written from the data, with a paragraph for the Methods; regenerate them after any
+change.
+
+1. Press **Reports** at the top: the status page opens, linked to the PRISMA-ScR flow diagram and
+   one page per stage.
+2. Press **Export**: everything goes to `results/`, starting with `results/README.md`.
+3. Read the **Deviations from the guidelines** box: each one is a setting weaker than PRISMA-ScR or
+   JBI ask, to fix or to justify in the Methods. The test had two: no registration number, and the
+   forced charting run.
+
+![The PRISMA flow diagram of the test](images/report-prisma.jpg)
+*The PRISMA-ScR flow diagram the test produced: 130 records, 90 screened, 38 sought, 36 assessed,
+21 included.*
+
+## When something does not go
+
+| What you see | What to do |
+| --- | --- |
+| A button is grey | Read the line under it: it says what must happen first. |
+| **Import sheets** is grey although the sheets are in the inbox | Come back to the window (it looks again) or press refresh at the top right. |
+| "Something needs fixing" after an import | The message names each row and column to correct; fix the sheet in `sheets/inbox` and import again. The other sheets were imported. |
+| A calibration round did not pass | Discuss the disagreements, clarify the criteria if needed (then amend the protocol), and start a new round. |
+| You need to change the protocol or a prompt after the lock | Edit it, then **Amend the protocol** with the reason; the stages it affects calibrate again. |
+| The AI cannot be reached | Check the key in **Settings** and your OpenRouter credit. |

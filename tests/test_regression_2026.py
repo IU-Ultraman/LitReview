@@ -6,7 +6,7 @@ the repository:
     LITREVIEW_REGRESSION_DATA="<path to '2026 - Agentic AI Evaluation Review'>" uv run pytest tests/test_regression_2026.py
 
 Where the pipeline and the 2026 files disagree, the test pins what the pipeline computes and
-says why (docs/WORKFLOW.md §9); nothing is adjusted to fit.
+says why; nothing is adjusted to fit.
 """
 import csv
 import importlib.util
