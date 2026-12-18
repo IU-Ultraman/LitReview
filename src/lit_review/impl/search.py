@@ -240,7 +240,8 @@ class ExportImporter:
         titles: dict[str, set[str]] = {}
         for p in records:
             titles.setdefault(p.paper_id, set()).add(norm_title(p.title))
-        # one DOI on different titles: abstracts of a conference supplement, not one record listed twice
+        # one DOI on different titles (abstracts of a conference supplement): keep each record here,
+        # so that deduplication merges them on the DOI and lists the merge
         records = [p.model_copy(update={"paper_id": paper_id(p.title, p.year, None, p.pmid, p.ids)})
                    if p.paper_id.startswith("DOI:") and len(titles[p.paper_id]) > 1 else p for p in records]
         first: dict[str, Paper] = {}
@@ -266,23 +267,11 @@ def _keys(p: Paper) -> list[tuple[str, str]]:
     keys = [("id", p.paper_id)]
     if p.pmid:
         keys.append(("pmid", p.pmid))
+    if doi := norm_doi(p.doi):
+        keys.append(("doi", doi))
     if len(t := norm_title(p.title)) >= 20:  # short titles ("Editorial") do not identify a paper
         keys.append(("title", t))
     return keys
-
-
-def _words(t: str) -> set[str]:
-    return {w for w in re.split(r"[^a-z0-9]+", t.lower()) if len(w) > 2}
-
-
-def same_work(a: str, b: str) -> bool:
-    """Titles of one paper under one DOI: one a prefix of the other (truncated), or at least
-    half of their words shared."""
-    na, nb = norm_title(a), norm_title(b)
-    if min(len(na), len(nb)) >= 20 and (na.startswith(nb) or nb.startswith(na)):
-        return True
-    wa, wb = _words(a), _words(b)
-    return bool(wa and wb) and len(wa & wb) / len(wa | wb) >= 0.5
 
 
 def _rank(p: Paper) -> tuple[int, str]:
@@ -303,8 +292,9 @@ def _merge(group: list[Paper]) -> Paper:
 
 
 def deduplicate(papers: list[Paper]) -> DedupResult:
-    """Merge records that share a paper id, PMID, normalized title, or a DOI with a similar
-    title (a conference supplement gives one DOI to many abstracts); transitively. `merged`
+    """Merge records that share a paper id, PMID, DOI or normalized title, transitively. A DOI
+    merges whatever the titles, including the abstracts of a conference supplement that share
+    the supplement's DOI; a title of 20 characters or more must match exactly. `merged`
     maps each kept id to the ids of the records merged into it; a record with the kept id
     itself (the same paper found in another search) is listed too, so that n_removed =
     records in - records out."""
@@ -321,15 +311,9 @@ def deduplicate(papers: list[Paper]) -> DedupResult:
         parent[max(a, b)] = min(a, b)
 
     first: dict[tuple[str, str], int] = {}
-    by_doi: dict[str, list[int]] = {}
     for i, p in enumerate(papers):
         for k in _keys(p):
             union(i, first.setdefault(k, i))
-        if doi := norm_doi(p.doi):
-            for j in by_doi.setdefault(doi, []):
-                if same_work(p.title, papers[j].title):
-                    union(i, j)
-            by_doi[doi].append(i)
     groups: dict[int, list[Paper]] = {}
     for i, p in enumerate(papers):
         groups.setdefault(find(i), []).append(p)

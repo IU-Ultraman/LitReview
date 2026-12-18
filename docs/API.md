@@ -280,7 +280,7 @@ action are skipped.
 | File | Class / function | Interface | What it does |
 | --- | --- | --- | --- |
 | `search.py` | `ExportImporter`, `importer(cfg)` | `SearchImporter` | Reads database exports: RIS, PubMed MEDLINE, BibTeX, CSV. |
-| | `deduplicate`, `dedup(cfg)` | — | Merges records with the same id, PMID, DOI with a similar title, or normalised title. |
+| | `deduplicate`, `dedup(cfg)` | — | Merges records with the same id, PMID, DOI or normalised title (20 characters or more). |
 | `search_api.py` | `PubMedSearcher`, `EuropePMCSearcher`, `ArxivSearcher`, `searchers(cfg)` | `Searcher` | Searches through the databases' APIs and returns every record. |
 | `retrieval.py` | `EuropePMCRetriever`, `retrievers(cfg)` | `Retriever` | Open-access full texts (JATS) from Europe PMC; anything else becomes `needs_upload`. |
 | `parsing.py` | `PdfParser`, `JatsParser`, `HtmlParser`, `parsers(cfg)` | `Parser` | Full texts into `Document`s with sections. |

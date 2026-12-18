@@ -337,7 +337,7 @@ The built-in implementations are the defaults (`[implementations]` in
 | --- | --- |
 | `search_importer` | RIS (Embase, Web of Science, IEEE, ACM, arXiv exports), PubMed MEDLINE (.txt / .nbib), BibTeX, CSV |
 | `searchers` | PubMed, Europe PMC and arXiv through their APIs (`litreview search run`) |
-| `dedup` | same id, PMID, or DOI with a similar title, or the same normalised title |
+| `dedup` | same id, PMID or DOI, or the same normalised title (20 characters or more) |
 | `retrievers` | Europe PMC open-access JATS (PMCID, looked up from the PMID or DOI) |
 | `parsers` | PDF (text per page, no layout), JATS XML, HTML |
 | `classifier` | one model (default), or reviewer A and B, one reconsideration and a judge; not confident = `unsure` |

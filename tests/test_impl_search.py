@@ -119,7 +119,7 @@ def test_ris(tmp_path):
 def test_ris_embase(tmp_path):
     r = load(tmp_path, "embase.ris", EMBASE)
     check_search_result(r)
-    # one DOI on two titles (a conference supplement): two papers, not one listed twice
+    # one DOI on two titles (a conference supplement): two records, merged later by deduplication
     assert r.run.paper_ids == ["Embase:L1", "Embase:L2", "PMID:4000001"]
     assert r.papers[0].doi == "10.1002/mp.1" and r.papers[0].abstract == "Supplement abstract one."
     assert r.papers[2].pmid == "4000001" and r.papers[2].ids == {"embase": "L3"}
@@ -199,13 +199,13 @@ def test_dedup():
         P("arXiv:1", "Agents evaluate clinical workflows (preprint)", doi="10.1/a", abstract="abs"),
         P("WOS:9", "Agents evaluate clinical workflows"),  # same title only
         P("Embase:L1", "Supplement abstract one about agents", doi="10.2/supp"),
-        P("Embase:L2", "Another study in the same supplement", doi="10.2/supp"),  # one DOI, other title
+        P("Embase:L2", "Another study in the same supplement", doi="10.2/supp"),  # one DOI merges, any title
         P("TITLE:x", "Editorial"), P("TITLE:y", "Editorial"),  # short titles are not compared
         P("PMID:7", "Agents evaluate clinical workflows", pmid="7"),  # found again in a later round
     ]
     r = deduplicate(papers)
-    assert [p.paper_id for p in r.papers] == ["PMID:7", "Embase:L1", "Embase:L2", "TITLE:x", "TITLE:y"]
-    assert r.merged == {"PMID:7": ["DOI:10.1/a", "PMID:7", "WOS:9", "arXiv:1"]}
+    assert [p.paper_id for p in r.papers] == ["PMID:7", "Embase:L1", "TITLE:x", "TITLE:y"]
+    assert r.merged == {"PMID:7": ["DOI:10.1/a", "PMID:7", "WOS:9", "arXiv:1"], "Embase:L1": ["Embase:L2"]}
     assert r.n_removed == len(papers) - len(r.papers)
     kept = r.papers[0]
     assert (kept.pmid, kept.doi, kept.journal, kept.abstract) == ("7", "10.1/A", "J", "abs")
